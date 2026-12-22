@@ -11,7 +11,10 @@ import { farm, gate, waves, crops, housing } from "../content/rules";
 import { MapScene } from "../rendering/map";
 import "./style.css";
 
+import { Session } from "../persistence/session";
+import { SavePanel, Recovery, chime } from "./SavePanel";
 const s = initial();
+const session = new Session(s, () => update());
 const tools = { plant: "種まき", water: "水やり", harvest: "収穫" };
 let tool: Tool = "plant",
   message = "",
@@ -45,6 +48,9 @@ function hint() {
 }
 const snapshot = () =>
   JSON.stringify([
+    session.status,
+    session.report,
+    session.savedAt,
     s.money,
     s.revision,
     s.stock,
@@ -72,7 +78,12 @@ const snapshot = () =>
   ]);
 let update = () => {};
 function send(action: Parameters<typeof command>[1]) {
+  if (session.status !== "playing") return;
   message = command(s, action);
+  if (!message) {
+    chime(action.type === "harvest" ? 880 : 440);
+    session.save();
+  }
   until = message ? s.clock + 24 : 0;
   update();
 }
@@ -80,21 +91,34 @@ const scene = new MapScene(
   s,
   (index) => send({ type: tool, index }),
   () => update(),
+  () => session.status === "playing" && !document.hidden,
 );
 function App() {
-  const [panel, open] = useState<"staff" | "plan" | "economy" | null>(null);
+  const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
+    null,
+  );
   const plan = s.plots[0].plan;
   const same = s.plots.every((p) => p.plan === plan);
   const [, set] = useState(snapshot);
   useEffect(() => {
     let last = snapshot();
+    let funds = s.money;
     update = () => {
+      if (Number(s.money) > Number(funds)) chime(740);
+      funds = s.money;
       const next = snapshot();
       if (last !== next) {
         last = next;
         set(next);
       }
     };
+    session.load();
+    const visibility = () =>
+      document.hidden ? session.hide() : session.wake();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", () => session.hide());
+    window.addEventListener("pageshow", visibility);
+    const timer = setInterval(() => session.save(), 15000);
     const game = new Phaser.Game({
       type: Phaser.CANVAS,
       parent: "world",
@@ -104,7 +128,10 @@ function App() {
       banner: false,
       audio: { noAudio: true },
     });
-    return () => game.destroy(true);
+    return () => {
+      clearInterval(timer);
+      game.destroy(true);
+    };
   }, []);
   return (
     <main>
@@ -141,8 +168,20 @@ function App() {
           </button>
           <button onClick={() => open("plan")}>栽培設定</button>
           <button onClick={() => open("economy")}>経営</button>
+          <button onClick={() => open("save")}>保存・案内</button>
         </div>
       </article>
+      {session.report && (
+        <button
+          className="report"
+          onClick={() => {
+            session.report = "";
+            update();
+          }}
+        >
+          {session.report}　×
+        </button>
+      )}
       <aside role="status">{hint()}</aside>
       <footer>
         <section>
@@ -222,7 +261,12 @@ function App() {
             <button className="close" onClick={() => open(null)}>
               閉じる
             </button>
-            {panel === "economy" ? (
+            {panel === "save" ? (
+              <SavePanel
+                session={session}
+                select={(wave) => send({ type: "away", wave })}
+              />
+            ) : panel === "economy" ? (
               <Economy s={s} send={send} />
             ) : panel === "staff" ? (
               <Staff s={s} send={send} />
@@ -233,6 +277,7 @@ function App() {
           </div>
         </div>
       )}
+      {session.status !== "playing" && <Recovery session={session} />}
     </main>
   );
 }

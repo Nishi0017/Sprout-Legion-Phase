@@ -230,3 +230,85 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await page.screenshot({ path: test.info().outputPath("inventory.png") });
   await page.close();
 });
+
+test("スマホで保存、再読込、書き出しと復元、破損復旧", async ({ browser }) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await tap("雇用 0/3");
+  await tap("水やり係を雇用");
+  await tap("閉じる");
+  await page.reload();
+  await expect(page.locator("strong")).toHaveText("10 G");
+  await tap("保存・案内");
+  await tap("今すぐ保存");
+  const file = page.waitForEvent("download");
+  await tap("JSONを書き出す");
+  const path = await (await file).path();
+  page.on("dialog", (d) => d.accept());
+  await tap("データを初期化");
+  await expect(page.locator("strong")).toHaveText("50 G");
+  await tap("保存・案内");
+  await page.locator("input[type=file]").setInputFiles(path!);
+  await expect(page.locator("strong")).toHaveText("10 G");
+  await tap("保存・案内");
+  await tap("今すぐ保存");
+  await page.evaluate(() =>
+    localStorage.setItem("sprout-legion.save", "broken"),
+  );
+  await page.reload();
+  await expect(page.getByText("保存データを読み込めません")).toBeVisible();
+  await tap("前回の保存から復元");
+  await expect(page.locator("strong")).toHaveText("10 G");
+  await page.close();
+});
+test("背景化して復帰、長時間の離席計算を再読込で二重取得しない", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator("canvas")).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save",
+      data = JSON.parse(localStorage.getItem(key)!);
+    data.savedAt -= 86400000;
+    data.state.best = 1;
+    data.state.units = [
+      { id: 1, crop: "slime", x: 8, y: 4, hp: 12, cool: 0, hit: 0 },
+    ];
+    data.state.nextId = 2;
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  await expect(page.locator(".report")).toContainText("43200秒", {
+    timeout: 20000,
+  });
+  const money = await page.locator("strong").innerText();
+  expect(Number(money.split(" ")[0])).toBeGreaterThan(50);
+  await page.reload();
+  await expect(page.locator("strong")).toHaveText(money);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await page.waitForTimeout(1100);
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(page.getByText("離席中の結果を計算中…")).toHaveCount(0);
+  await expect(page.locator("strong")).toHaveText(money);
+});
+test("保存失敗を表示し、空き容量復旧後に進行を維持する", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "雇用 0/3" }).click();
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      Storage.prototype.setItem = original;
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await page.getByRole("button", { name: "水やり係を雇用" }).click();
+  await page.getByRole("button", { name: "再試行" }).click();
+  await page.reload();
+  await expect(page.locator("strong")).toHaveText("10 G");
+});

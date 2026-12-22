@@ -15,6 +15,7 @@ export class MapScene extends Phaser.Scene {
     private state: State,
     private tap: (i: number) => void,
     private refresh: () => void,
+    private playing: () => boolean,
   ) {
     super("map");
   }
@@ -109,6 +110,10 @@ export class MapScene extends Phaser.Scene {
   }
   update(time: number, delta: number) {
     const s = this.state;
+    if (!this.playing()) {
+      this.timer = 0;
+      return;
+    }
     this.timer += Math.min(250, delta);
     while (this.timer >= stepMs) {
       this.last.clear();

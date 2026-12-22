@@ -1,0 +1,75 @@
+import { command, tick, type State } from "../core/game";
+import { stepMs, economy, waves } from "../content/rules";
+import type { Save } from "./save";
+
+export function elapsed(savedAt: number, now: number) {
+  return Math.floor(
+    Math.min(86400000, Math.max(0, now - savedAt)) / (stepMs * 2),
+  );
+}
+function materials(s: State) {
+  return s.stock + s.cart.load + s.loot;
+}
+function losses(s: State) {
+  return Object.values(s.souls).reduce((a, b) => a + b, 0);
+}
+// Run only on an isolated snapshot. The caller commits the result before displaying it.
+export function resume(save: Save, now: number) {
+  const s = save.state;
+  const steps = elapsed(save.savedAt, now);
+  const wave = s.awayWave === -1 ? s.lastCleared || s.best : s.awayWave;
+  const money = Number(s.money),
+    stock = materials(s),
+    dead = losses(s);
+  const previous = {
+    wave: s.wave,
+    result: s.result,
+    gateHP: s.gateHP,
+    enemies: s.enemies,
+    restart: s.restart,
+  };
+  const switched = wave > 0 && wave !== s.wave && steps > 0;
+  const repeat = s.repeat;
+  if (wave && steps) s.repeat = true;
+  const beforeId = s.nextId;
+  if (switched) {
+    s.enemies = [];
+    s.wave = wave;
+    s.result = "idle";
+    s.restart = 0;
+  }
+  // Keep space for every pending drop of the suspended encounter.
+  const reserved = switched ? previous.enemies.length : 0;
+  for (let i = 0; i < steps; i++) {
+    if (
+      wave &&
+      !s.restart &&
+      s.result !== "fight" &&
+      s.units.length &&
+      s.loot + reserved + waves[wave - 1].count <= economy.buffer
+    ) {
+      command(s, { type: "wave", wave });
+    }
+    const idle =
+      !wave ||
+      (s.result !== "fight" &&
+        (!s.restart ||
+          s.loot + reserved + waves[wave - 1].count > economy.buffer));
+    tick(s, idle);
+  }
+  if (switched) Object.assign(s, previous);
+  else if (wave && !repeat && s.result === "won") s.restart = 0;
+  if (!wave && s.nextId > beforeId && s.units.length && s.result === "idle")
+    s.restart = 1;
+  s.repeat = repeat;
+  save.savedAt = Math.max(save.savedAt, now);
+  return {
+    save,
+    steps,
+    wave,
+    switched,
+    gold: Number(s.money) - money,
+    materials: materials(s) - stock,
+    losses: losses(s) - dead,
+  };
+}

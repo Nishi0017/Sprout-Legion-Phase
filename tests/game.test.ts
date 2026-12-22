@@ -402,3 +402,109 @@ it("属性、研究上限、軍団拡張と2編成でのWave10攻略", () => {
     }
   }
 });
+
+import { encode, decode } from "../src/persistence/save";
+import { resume, elapsed } from "../src/persistence/away";
+it("保存復元、旧版移行、破損や重複IDを拒否", () => {
+  const s = staffed();
+  run(s, 120);
+  const raw = encode(s, 12000);
+  const copy = decode(raw);
+  expect(copy.state).toEqual(s);
+  run(copy.state, 150);
+  run(s, 150);
+  expect(copy.state).toEqual(s);
+  expect(decode(raw.replace('"version":1', '"version":0')).version).toBe(1);
+  for (const invalid of [
+    "broken",
+    raw.replace('"version":1', '"version":2'),
+    raw.replace('"stock":0', '"stock":-1'),
+  ])
+    expect(() => decode(invalid)).toThrow();
+  s.workers[1].id = s.workers[0].id;
+  expect(() => decode(encode(s, 12))).toThrow();
+});
+it("24時間上限・逆行・同一期間の二重処理防止", () => {
+  const save = decode(encode(initial(), 10000));
+  expect(elapsed(10000, 11000)).toBe(5);
+  expect(resume(save, 0).steps).toBe(0);
+  expect(save.savedAt).toBe(10000);
+  const now = 10000 + 2 * 86400000;
+  expect(resume(save, now).steps).toBe(432000);
+  expect(resume(save, now).steps).toBe(0);
+  expect(save.state.clock).toBe(432000);
+});
+it("未攻略時の農場のみ進行、手動の種に水をやらない", () => {
+  const s = initial();
+  command(s, { type: "plant", index: 0 });
+  command(s, { type: "wave", wave: 1 });
+  const result = resume(decode(encode(s, 0)), 300000);
+  expect(result.save.state.plots[0].stage).toBe("seed");
+  expect(result.save.state.enemies).toEqual(s.enemies);
+  expect(result.save.state.best).toBe(0);
+  const farm = resume(decode(encode(staffed(), 0)), 300000).save.state;
+  expect(farm.best).toBe(0);
+  expect(farm.enemies).toHaveLength(0);
+  expect(farm.units.length).toBeGreaterThan(0);
+});
+it("未攻略戦を一時停止し、既攻略の報酬・損失を一度だけ反映", () => {
+  const s = initial();
+  grow(s);
+  harvest(s);
+  run(s, 200);
+  expect(command(s, { type: "away", wave: 2 })).toBeTruthy();
+  command(s, { type: "wave", wave: 2 });
+  const result = resume(decode(encode(s, 0)), 180000);
+  expect(result.switched).toBe(true);
+  expect(result.save.state.enemies).toEqual(s.enemies);
+  expect(result.save.state.best).toBe(1);
+  expect(result.gold).toBe(result.materials * 5);
+  expect(result.losses).toBe(1);
+  expect(resume(result.save, 180000).gold).toBe(0);
+});
+it("満杯まで農作業・戦闘を同時進行し、長期離席後も復元可能", () => {
+  const s = staffed();
+  s.best = 1;
+  command(s, { type: "repeat" });
+  const result = resume(decode(encode(s, 0)), 86400000);
+  const restored = decode(encode(result.save.state, 86400000)).state;
+  expect(result.materials).toBe(60);
+  expect(result.gold).toBeLessThan(300);
+  expect(result.gold).toBeGreaterThan(0);
+  expect(restored.best).toBe(1);
+  expect(restored.queue.length).toBeLessThanOrEqual(20);
+}, 30000);
+
+it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開まで到達", () => {
+  const s = initial();
+  for (let index = 0; index < 4; index++) {
+    command(s, { type: "plant", index });
+    command(s, { type: "water", index });
+  }
+  run(s, 50);
+  command(s, { type: "repeat" });
+  for (let i = 0; i < 4; i++) harvest(s, i);
+  run(s, 400);
+  for (const job of ["plant", "water", "harvest"] as const)
+    expect(command(s, { type: "hire", job })).toBe("");
+  for (let i = 0; i < 12; i++) {
+    run(s, 600);
+    command(s, { type: "sell" });
+  }
+  expect(command(s, { type: "land" })).toBe("");
+  for (const key of ["army", "power", "power", "power"] as const)
+    expect(command(s, { type: "upgrade", key })).toBe("");
+  command(s, { type: "repeat" });
+  run(s, 300);
+  for (let wave = 2; wave <= 10; wave++) {
+    expect(command(s, { type: "wave", wave })).toBe("");
+    run(s, 350);
+    expect(s.best).toBe(wave);
+    command(s, { type: "sell" });
+  }
+  command(s, { type: "away", wave: 1 });
+  const replay = resume(decode(encode(s, 1000)), 61000);
+  expect(replay.gold).toBeGreaterThan(0);
+  expect(replay.save.state.best).toBe(10);
+  expect(decode(encode(replay.save.state, 61000)).state.lots).toBe(2);
+});

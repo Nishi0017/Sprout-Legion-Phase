@@ -426,3 +426,58 @@ footer section:nth-child(2) button:last-child {
     padding: 0 7px;
   }
 }
+.save {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.save select,
+.file {
+  border: 0;
+  border-radius: 7px;
+  padding: 12px;
+  background: #335465;
+  color: #fff4d4;
+  font: inherit;
+}
+.file {
+  position: relative;
+  display: block;
+  text-align: center;
+}
+.file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.report {
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+  background: #335947;
+  color: #fff3b4;
+  animation: reward 0.4s ease;
+}
+@keyframes reward {
+  from {
+    transform: translateY(6px);
+    opacity: 0.45;
+  }
+}
+.land button {
+  height: 44px;
+}
+@media (max-width: 850px) {
+  .management {
+    top: auto;
+    bottom: 6px;
+    right: 6px;
+    gap: 4px;
+  }
+  .management button {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}

@@ -89,7 +89,7 @@ export function dispatch(s: State, u: Unit) {
   if (s.units.length < active(s)) s.units.push(u);
   else s.queue.push(u);
 }
-function layout(s: State) {
+export function layout(s: State) {
   s.blocked = s.sites.filter((b) => b.kind !== "road").map((b) => b.tile);
   if (!s.plots.length || !beds(s)) return "畑と住宅を各1つ残してください";
   if (beds(s) < s.workers.length) return "雇用人数が住宅定員を超えます";
