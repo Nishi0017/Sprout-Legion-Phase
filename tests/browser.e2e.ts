@@ -1,0 +1,104 @@
+import { test, expect } from "@playwright/test";
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "スマホ" : "PC", () => {
+    test.use({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    test("農作業、カメラ、自動出撃、勝利、再購入", async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto("/");
+      const canvas = page.locator("#world canvas");
+      await expect(canvas).toBeVisible();
+      const button = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+      const gold = page.locator("strong");
+      await button("農場").click();
+      const box = (await canvas.boundingBox())!;
+      const zoom = box.height / 256;
+      const x = box.x + (mobile ? box.width / 2 - 16 * zoom : 112 * zoom);
+      const y = box.y + 112 * zoom;
+      const tap = () =>
+        mobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+      const view = () =>
+        canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL());
+      const before = await view();
+      if (mobile) {
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (
+          type: "touchStart" | "touchMove" | "touchEnd",
+          touchPoints: { x: number; y: number }[],
+        ) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+        await touch("touchStart", [{ x, y }]);
+        await touch("touchMove", [{ x: x - 100, y }]);
+        await touch("touchEnd", []);
+        await expect.poll(async () => (await view()) !== before).toBe(true);
+        const dragged = await view();
+        await touch("touchStart", [
+          { x, y },
+          { x: x + 40, y },
+        ]);
+        await touch("touchMove", [
+          { x: x - 20, y },
+          { x: x + 80, y },
+        ]);
+        await touch("touchEnd", []);
+        await expect.poll(async () => (await view()) !== dragged).toBe(true);
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - 120, y, { steps: 6 });
+        await page.mouse.up();
+      }
+      await expect.poll(async () => (await view()) !== before).toBe(true);
+      await expect(gold).toHaveText("50 G");
+      await button("農場").click();
+      await page.waitForTimeout(150);
+      await tap();
+      await expect(gold).toHaveText("49 G");
+      await button("水やり").click();
+      await tap();
+      await expect(page.getByRole("status")).toContainText("成長中");
+      await expect(page.getByRole("status")).toContainText("「収穫」", {
+        timeout: 10000,
+      });
+      await button("収穫").click();
+      await tap();
+      await expect(page.locator("footer")).toContainText("移動 1");
+      await button("戦場").click();
+      await expect(page.locator("footer")).toContainText("移動 0");
+      await page.screenshot({ path: test.info().outputPath("battle.png") });
+      await expect(gold).toHaveText("74 G", { timeout: 22000 });
+      await expect(page.locator("footer")).toContainText("勝利");
+      await button("農場").click();
+      await button("種まき").click();
+      await tap();
+      await expect(gold).toHaveText("73 G");
+      await button("Wave 1").click();
+      await expect(page.locator("footer")).toContainText("戦闘中");
+      if (mobile) {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await expect
+          .poll(async () => (await canvas.boundingBox())!.width)
+          .toBeLessThan(580);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(844);
+      }
+      expect(errors).toEqual([]);
+    });
+  });
+}
+test("無人で敗北したら資金を維持し再挑戦", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Wave 1" }).click();
+  await expect(page.locator("footer")).toContainText("敗北", {
+    timeout: 35000,
+  });
+  await expect(page.locator("strong")).toHaveText("50 G");
+  await page.getByRole("button", { name: "Wave 1" }).click();
+  await expect(page.locator("footer")).toContainText("門 12/12");
+});

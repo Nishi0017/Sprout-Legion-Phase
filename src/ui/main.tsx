@@ -1,0 +1,172 @@
+import Phaser from "phaser";
+import { createRoot } from "react-dom/client";
+import { useEffect, useState } from "react";
+import { command, initial, rescue, type Tool } from "../core/game";
+import { farm, gate, waves } from "../content/rules";
+import { MapScene } from "../rendering/map";
+import "./style.css";
+
+const s = initial();
+const tools = { plant: "種まき", water: "水やり", harvest: "収穫" };
+let tool: Tool = "plant",
+  message = "",
+  until = 0;
+function hint() {
+  if (s.clock < until) return message;
+  if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1 に再挑戦";
+  if (s.clock < s.noticeUntil) return s.notice;
+  if (s.result === "lost")
+    return "敗北　収穫で再挑戦、または下から Wave を選択";
+  if (s.result === "won")
+    return s.repeat
+      ? "勝利！ まもなく再出撃"
+      : "勝利！ 下から次の Wave または周回先を選択";
+  if (s.plots.some((p) => p.stage === "ready"))
+    return "「収穫」を選んで、畑のスライムをタップ！";
+  if (s.plots.some((p) => p.stage === "seed"))
+    return "「水やり」を選んで、種をまいた畑をタップ";
+  if (s.plots.some((p) => p.stage === "wet"))
+    return "成長中 … 葉の付いたスライムになったら収穫";
+  if (s.result === "fight") return "自動戦闘中　畑で次の仲間を育てよう";
+  return "黄色い枠の畑をタップして、種をまこう！";
+}
+const snapshot = () =>
+  JSON.stringify([
+    s.money,
+    s.wave,
+    s.best,
+    s.units.length,
+    s.queue.length,
+    s.gateHP,
+    s.enemies.length,
+    s.result,
+    s.repeat,
+    hint(),
+    tool,
+    s.units.filter((u) => u.x < gate.x).length,
+  ]);
+let update = () => {};
+function send(action: Parameters<typeof command>[1]) {
+  message = command(s, action);
+  until = message ? s.clock + 24 : 0;
+  update();
+}
+const scene = new MapScene(
+  s,
+  (index) => send({ type: tool, index }),
+  () => update(),
+);
+function App() {
+  const [, set] = useState(snapshot);
+  useEffect(() => {
+    let last = snapshot();
+    update = () => {
+      const next = snapshot();
+      if (last !== next) {
+        last = next;
+        set(next);
+      }
+    };
+    const game = new Phaser.Game({
+      type: Phaser.CANVAS,
+      parent: "world",
+      pixelArt: true,
+      scene,
+      scale: { mode: Phaser.Scale.RESIZE },
+      banner: false,
+      audio: { noAudio: true },
+    });
+    return () => game.destroy(true);
+  }, []);
+  return (
+    <main>
+      <header>
+        <h1>
+          <i>◆</i> Sprout Legion
+        </h1>
+        <strong>{s.money} G</strong>
+        <div>
+          軍団 {s.units.length}/{farm.active}
+        </div>
+        <div>
+          待機 {s.queue.length}/{farm.queue}
+        </div>
+        <div>
+          Wave {s.wave} <small>最高 {s.best}</small>
+        </div>
+      </header>
+      <article>
+        <div id="world" />
+        <nav>
+          <button onClick={() => scene.focusMap(false)}>農場</button>
+          <button onClick={() => scene.focusMap(true)}>戦場</button>
+          <button aria-label="縮小" onClick={() => scene.zoomBy(0.8)}>
+            −
+          </button>
+          <button aria-label="拡大" onClick={() => scene.zoomBy(1.25)}>
+            ＋
+          </button>
+        </nav>
+      </article>
+      <aside role="status">{hint()}</aside>
+      <footer>
+        <section>
+          <h2>
+            スライム栽培　
+            <small>
+              種 {rescue(s) ? "無料" : farm.price + " G"} ・ 成長{" "}
+              {farm.grow / 10}秒
+            </small>
+          </h2>
+          {(Object.keys(tools) as Tool[]).map((t) => (
+            <button
+              key={t}
+              aria-pressed={tool === t}
+              onClick={() => {
+                tool = t;
+                until = 0;
+                update();
+              }}
+            >
+              {tools[t]}
+            </button>
+          ))}
+        </section>
+        <section>
+          <h2>
+            {
+              { idle: "出撃準備", fight: "戦闘中", lost: "敗北", won: "勝利" }[
+                s.result
+              ]
+            }
+            　
+            <small>
+              門 {s.gateHP}/{gate.hp}　移動{" "}
+              {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
+              {s.enemies.length}
+            </small>
+          </h2>
+          {waves.map((_, i) => (
+            <button
+              key={i}
+              aria-label={"Wave " + (i + 1)}
+              disabled={s.result === "fight" || i > s.best}
+              onClick={() => send({ type: "wave", wave: i + 1 })}
+            >
+              {i < s.best ? "✓ " : ""}
+              {i + 1}
+            </button>
+          ))}
+          <button
+            aria-pressed={s.repeat}
+            onClick={() => send({ type: "repeat" })}
+          >
+            自動周回 {s.repeat ? "ON" : "OFF"}
+          </button>
+        </section>
+      </footer>
+      <p>ドラッグで移動　・　ピンチ／ホイールで拡大縮小　・　収穫で初出撃</p>
+    </main>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

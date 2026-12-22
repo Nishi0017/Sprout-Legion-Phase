@@ -1,0 +1,183 @@
+import Phaser from "phaser";
+import { gate, plots, slime, waves, farm, stepMs } from "../content/rules";
+import { tick, type State, type Unit } from "../core/game";
+import { artwork, pixel } from "./art";
+
+export class MapScene extends Phaser.Scene {
+  private timer = 0;
+  private sprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private bars!: Phaser.GameObjects.Graphics;
+  private last = new Map<number, [number, number]>();
+  constructor(
+    private state: State,
+    private tap: (i: number) => void,
+    private refresh: () => void,
+  ) {
+    super("map");
+  }
+  create() {
+    artwork(this);
+    this.add.image(0, 0, "ground").setOrigin(0);
+    this.bars = this.add.graphics().setDepth(5);
+    this.cameras.main.setBounds(0, 0, 768, 384);
+    this.focusMap(false);
+    this.scale.on("resize", () => this.focusMap(false));
+    this.inputHandlers();
+  }
+  focusMap(battle: boolean) {
+    const c = this.cameras.main;
+    const full = Math.min(c.width / 512, c.height / 256);
+    c.setZoom(
+      Math.max(
+        1.4,
+        c.width < 700 ? c.height / 256 : full,
+        c.width / 768,
+        c.height / 384,
+      ),
+    );
+    c.centerOn(battle ? pixel(12) : c.width < 700 ? 128 : 256, 128);
+  }
+  zoomBy(factor: number) {
+    const c = this.cameras.main;
+    c.setZoom(
+      Phaser.Math.Clamp(
+        c.zoom * factor,
+        Math.max(0.75, c.width / 768, c.height / 384),
+        6,
+      ),
+    );
+  }
+  private inputHandlers() {
+    const canvas = this.game.canvas,
+      c = this.cameras.main;
+    const fingers = new Map<number, Phaser.Math.Vector2>();
+    let moved = false,
+      start = new Phaser.Math.Vector2();
+    const point = (e: PointerEvent) => {
+      const box = canvas.getBoundingClientRect();
+      return new Phaser.Math.Vector2(e.clientX - box.left, e.clientY - box.top);
+    };
+    canvas.onpointerdown = (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      start = point(e);
+      moved = fingers.size > 0;
+      fingers.set(e.pointerId, start);
+    };
+    canvas.onpointermove = (e) => {
+      const prev = fingers.get(e.pointerId);
+      if (!prev) return;
+      const p = point(e);
+      if (!moved && p.distance(start) < 8) return;
+      moved = true;
+      const other = [...fingers.values()].find((q) => q !== prev);
+      if (other)
+        this.zoomBy(
+          Math.max(1, p.distance(other)) / Math.max(1, prev.distance(other)),
+        );
+      else {
+        c.scrollX -= (p.x - prev.x) / c.zoom;
+        c.scrollY -= (p.y - prev.y) / c.zoom;
+      }
+      fingers.set(e.pointerId, p);
+    };
+    canvas.onpointercancel = (e) => {
+      moved = true;
+      fingers.delete(e.pointerId);
+    };
+    canvas.onpointerup = (e) => {
+      if (
+        !fingers.delete(e.pointerId) ||
+        moved ||
+        point(e).distance(start) >= 8
+      )
+        return;
+      const p = c.getWorldPoint(start.x, start.y);
+      const index = plots.findIndex(
+        ([x, y]) => Math.floor(p.x / 32) === x && Math.floor(p.y / 32) === y,
+      );
+      if (index >= 0) this.tap(index);
+    };
+    canvas.onwheel = (e) => {
+      e.preventDefault();
+      this.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    };
+  }
+  update(time: number, delta: number) {
+    const s = this.state;
+    this.timer += Math.min(250, delta);
+    while (this.timer >= stepMs) {
+      this.last.clear();
+      for (const u of [...s.units, ...s.enemies])
+        this.last.set(u.id, [u.x, u.y]);
+      tick(s);
+      this.timer -= stepMs;
+      this.refresh();
+    }
+    const used = new Set<string>();
+    const image = (key: string, texture: string, x: number, y: number) => {
+      used.add(key);
+      let sprite = this.sprites.get(key);
+      if (!sprite) {
+        sprite = this.add.sprite(x, y, texture);
+        this.sprites.set(key, sprite);
+      }
+      sprite.setTexture(texture).setPosition(Math.round(x), Math.round(y));
+    };
+    const g = this.bars.clear();
+    const bar = (x: number, y: number, ratio: number, color: number) => {
+      g.fillStyle(0x292342).fillRect(x - 13, y, 26, 4);
+      g.fillStyle(color).fillRect(x - 12, y + 1, Math.ceil(24 * ratio), 2);
+    };
+    s.plots.forEach((p, i) => {
+      const x = pixel(plots[i][0]),
+        y = pixel(plots[i][1]);
+      if (p.stage === "seed") {
+        g.fillStyle(0x493041).fillRect(x - 5, y - 4, 10, 9);
+        g.fillStyle(0xffe891).fillRect(x - 3, y - 3, 6, 6);
+      }
+      if (p.stage === "wet") {
+        image("tile" + i, "leaves", x, y);
+        bar(x, y + 9, 1 - p.left / farm.grow, 0x75ddff);
+      }
+      if (p.stage === "ready")
+        image("tile" + i, "sprout", x, y + Math.sin(time / 180));
+    });
+    bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
+    const draw = (u: Unit, i: number, ally: boolean) => {
+      const before = this.last.get(u.id) ?? [u.x, u.y];
+      const lerp = (from: number, to: number) =>
+        pixel(from + ((to - from) * this.timer) / stepMs);
+      const x = Math.round(
+        lerp(before[0], u.x) +
+          (ally && u.x >= gate.x ? -Math.floor(i / 5) * 17 : 0),
+      );
+      const y = Math.round(
+        lerp(before[1], u.y) +
+          (ally
+            ? Math.min(1, Math.max(0, u.x - 7))
+            : Math.max(0, 1 - (u.x - gate.x) / 7)) *
+            [0, -25, 25, -50, 50][i % 5] +
+          Math.sin(time / 116 + i) * 2,
+      );
+      image(String(u.id), ally ? "sprout" : "enemy", x, y);
+      bar(
+        x,
+        y - 19,
+        u.hp / (ally ? slime.hp : waves[s.wave - 1].hp),
+        ally ? 0x97ec65 : 0xff7669,
+      );
+      if (u.hit) {
+        g.fillStyle(0xfff2ba)
+          .fillRect(x - 7, y, 14, 3)
+          .fillRect(x - 1, y - 6, 3, 14);
+      }
+    };
+    s.units.forEach((u, i) => draw(u, i, true));
+    s.enemies.forEach((u, i) => draw(u, i, false));
+    for (const [key, sprite] of this.sprites)
+      if (!used.has(key)) {
+        sprite.destroy();
+        this.sprites.delete(key);
+      }
+  }
+}
