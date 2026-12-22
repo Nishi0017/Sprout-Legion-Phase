@@ -102,3 +102,80 @@ test("無人で敗北したら資金を維持し再挑戦", async ({ page }) => 
   await page.getByRole("button", { name: "Wave 1" }).click();
   await expect(page.locator("footer")).toContainText("門 12/12");
 });
+
+test("手動で雇用費を稼ぎ、3職種による栽培・出撃と研究を確認", async ({
+  page,
+}) => {
+  test.setTimeout(200000);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const canvas = page.locator("#world canvas");
+  await expect(canvas).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const tend = async (name: string) => {
+    await button(name).click();
+    for (const x of [112, 144])
+      for (const y of [112, 144])
+        await page.mouse.click(
+          box.x + (x * box.height) / 256,
+          box.y + (y * box.height) / 256,
+        );
+  };
+  await tend("種まき");
+  await expect(page.locator("strong")).toHaveText("46 G");
+  await tend("水やり");
+  await expect(page.getByRole("status")).toContainText("「収穫」", {
+    timeout: 10000,
+  });
+  // All four beds must have finished growing before the first harvest.
+  await page.waitForTimeout(500);
+  await button("自動周回 OFF").click();
+  await tend("収穫");
+  await expect(page.locator("header")).toContainText("軍団 4/12");
+  const funds = async () =>
+    Number((await page.locator("strong").innerText()).split(" ")[0]);
+  await expect.poll(funds, { timeout: 100000 }).toBeGreaterThanOrEqual(135);
+  await button("雇用 0/3").click();
+  for (const job of ["種まき係", "水やり係", "収穫係"])
+    await button(job + "を雇用").click();
+  await expect(page.getByRole("dialog")).toContainText("満員");
+  await button("閉じる").click();
+  await expect(page.locator("footer")).toContainText(/移動 [1-9]/, {
+    timeout: 25000,
+  });
+  await page.screenshot({ path: test.info().outputPath("staff.png") });
+  await expect.poll(funds, { timeout: 60000 }).toBeGreaterThanOrEqual(65);
+  await button("栽培設定").click();
+  await button("マッシュを研究").click();
+  await button("畑 1 スライム").click();
+  await button("畑 2 スライム").click();
+  await expect(button("畑 1 マッシュ")).toBeVisible();
+  await expect(button("畑 3 スライム")).toBeVisible();
+  await button("閉じる").click();
+  await button("雇用 3/3").click();
+  await button("収穫係を解雇").click();
+  await button("閉じる").click();
+  await expect(button("雇用 2/3")).toBeVisible();
+});
+test("スマホで雇用・資金不足・解雇", async ({ browser }) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await tap("雇用 0/3");
+  await tap("種まき係を雇用");
+  await tap("水やり係を雇用");
+  await expect(page.getByRole("alert")).toContainText("資金");
+  await tap("種まき係を解雇");
+  await tap("閉じる");
+  await expect(page.locator("strong")).toHaveText("10 G");
+  await tap("栽培設定");
+  await tap("ソーンを研究");
+  await expect(page.getByRole("alert")).toContainText("研究資金");
+  await page.close();
+});

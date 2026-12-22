@@ -9,6 +9,7 @@ const palette: Record<string, string> = {
   v: "#d283f6",
   b: "#573d86",
   y: "#ffd960",
+  c: "#51cbed",
 };
 const leaves = [
   "..kkk...kkk..",
@@ -29,7 +30,7 @@ const enemy = [
   "kbbpppppppbbk",
   ".kkkkkkkkkkk.",
 ];
-import { plots } from "../content/rules";
+import { plots, roads } from "../content/rules";
 const sprout = [
   ...leaves,
   "...kkkkkkk...",
@@ -42,6 +43,52 @@ const sprout = [
   ".kgggggggggk.",
   "..kkkkkkkkk..",
 ];
+const mash = [
+  "....kkkkk....",
+  "..kkrrrrrkk..",
+  ".krwwrrwwrrk.",
+  ".krwwrrrrwrk.",
+  "krrrrwwrrrrrk",
+  "kwwrrrrrrwwrk",
+  "kbbbbbbbbbbbk",
+  ".kkwwwwwwwkk.",
+  "..kwkwwwkwk..",
+  "..kwkwwwkwk..",
+  "..kdwwwwwdk..",
+  "..kdddddddk..",
+  ".kkk.....kkk.",
+];
+const thorn = [
+  ".k....k....k.",
+  ".kg..klk..gk.",
+  ".klgklglkglk.",
+  "..klllllllk..",
+  ".kgkkgggkkgk.",
+  ".kgyygggyygk.",
+  "..kgggggggk..",
+  "...kkgggkk...",
+  ".kgkkgdgkkgk.",
+  "kllkgdddgkllk",
+  ".kkkgdddgkkk.",
+  "...kgggggk...",
+  "..kkk...kkk..",
+];
+function worker(color: string) {
+  return [
+    "....kkkkk....",
+    "...kaaaaak...",
+    "..kaawaaaak..",
+    ".kaaaaaaaaak.",
+    "...kdddddk...",
+    "...kwkwkwk...",
+    "...kdwwwdk...",
+    "....kkkkk....",
+    "...kaawaak...",
+    "..kdkaaaakd..",
+    "...kbbbbbk...",
+    "...kkk.kkk...",
+  ].map((row) => row.replaceAll("a", color));
+}
 export const pixel = (n: number) => n * 32 + 16;
 export function artwork(scene: Phaser.Scene) {
   const texture = scene.textures.createCanvas("ground", 768, 384)!;
@@ -154,8 +201,38 @@ export function artwork(scene: Phaser.Scene) {
     rect(273, y - 42, 19, 13, "#be3949");
     rect(278, y - 39, 6, 6, "#ffe795");
   }
+
+  for (const n of roads) {
+    const x = (n % 8) * 32,
+      y = Math.floor(n / 8) * 32;
+    rect(x, y, 32, 32, "#e8bd7d");
+    for (let j = 0; j < 3; j++)
+      rect(x + 3 + j * 9, y + 6 + (j % 2) * 16, 6, 3, "#cf9959");
+  }
+  // Farmhouse with its entrance facing the path.
+  rect(29, 122, 39, 37, "#673c3a");
+  rect(32, 124, 33, 31, "#ffdd9b");
+  for (let j = 0; j < 6; j++) {
+    rect(39 - j * 3, 104 + j * 4, 19 + j * 6, 6, "#823e43");
+    rect(41 - j * 3, 104 + j * 4, 15 + j * 6, 3, "#ef7351");
+  }
+  rect(43, 139, 11, 19, "#623943");
+  rect(50, 148, 2, 3, "#ffdf68");
+  for (const x of [33, 56]) {
+    rect(x, 134, 8, 9, "#774c48");
+    rect(x + 1, 135, 5, 6, "#95ecf2");
+  }
   texture.refresh();
-  for (const [key, rows] of Object.entries({ enemy, sprout, leaves })) {
+  for (const [key, rows] of Object.entries({
+    enemy,
+    slime: sprout,
+    leaves,
+    mash,
+    thorn,
+    plant: worker("y"),
+    water: worker("c"),
+    harvest: worker("r"),
+  })) {
     const tex = scene.textures.createCanvas(key, 26, rows.length * 2)!;
     rows.forEach((row, j) =>
       [...row].forEach((p, i) => {

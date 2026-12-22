@@ -1,6 +1,6 @@
-# Sprout Legion — Phase 1
+# Sprout Legion — Phase 2
 
-- 仮版を TypeScript / Vite / React / Phaser 3 に移行。4マス栽培、門への移動、有限の待機列、Wave 1〜3、周回、敗北、緊急種を実装。操作手順と暫定値は README 参照。
-- Node 24 で typecheck、Vitest 7件、build、Playwright 3件成功。Chromium で PC とスマホ相当のタップ・カメラ操作、初勝利と再購入、敗北と再挑戦を確認。
-- 未検証は実機、Safari、Firefox。Vite は Phaser を含む約1.50 MBのチャンクに警告。管理先は Nishi0017/Sprout-Legion-Phase。ゲームは未公開。
-- Phase 2 は未着手。NPC 作業は src/core/game.ts の command を共用し、予約後の手動操作と容量変化を再検証する。保存は未実装。
+- 初期住宅と3職種、作業予約・道路優先の移動、手動操作との競合防止、研究と矩形指定、タンク・遠距離の配置と攻撃を実装。操作と仮設定は README を参照。
+- Node 24 で型チェック、ビルド、Vitest 16件、Chromium 5件成功。手動で雇用費を稼いで3人を雇い、自動出撃を確認。Wave 1 の30分相当のシミュレーションで種まき121回、雇用後20 Gから5,309 G。終了時は軍団12、待機20。
+- 実機、Safari、Firefox、30分の実時間プレイは未検証。Vite は約1.51 MBのチャンクに警告。セーブなし。
+- Phase 3 は未着手。建設・移動を加える際は固定の住宅入口、道路、障害物、作業先を更新し、予約経路と雇用上限を再検証する。満員時の収穫保留を維持する。

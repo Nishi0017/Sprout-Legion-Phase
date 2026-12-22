@@ -2,7 +2,8 @@ import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { command, initial, rescue, type Tool } from "../core/game";
-import { farm, gate, waves } from "../content/rules";
+import { Staff, Plans } from "./management";
+import { farm, gate, waves, crops, housing } from "../content/rules";
 import { MapScene } from "../rendering/map";
 import "./style.css";
 
@@ -15,18 +16,24 @@ function hint() {
   if (s.clock < until) return message;
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1 に再挑戦";
   if (s.clock < s.noticeUntil) return s.notice;
+  const blocked = s.workers.find((w) => w.blocked);
+  if (blocked) return blocked.blocked;
   if (s.result === "lost")
     return "敗北　収穫で再挑戦、または下から Wave を選択";
   if (s.result === "won")
     return s.repeat
       ? "勝利！ まもなく再出撃"
       : "勝利！ 下から次の Wave または周回先を選択";
+  if (Object.keys(tools).every((job) => s.workers.some((w) => w.job === job)))
+    return s.repeat
+      ? "自動栽培中　収穫した仲間は順に出撃します"
+      : "自動栽培中　戦闘を繰り返すには自動周回を ON に";
   if (s.plots.some((p) => p.stage === "ready"))
-    return "「収穫」を選んで、畑のスライムをタップ！";
+    return "「収穫」を選んで、育った仲間をタップ！";
   if (s.plots.some((p) => p.stage === "seed"))
     return "「水やり」を選んで、種をまいた畑をタップ";
   if (s.plots.some((p) => p.stage === "wet"))
-    return "成長中 … 葉の付いたスライムになったら収穫";
+    return "成長中 … ゲージが満ちたら収穫";
   if (s.result === "fight") return "自動戦闘中　畑で次の仲間を育てよう";
   return "黄色い枠の畑をタップして、種をまこう！";
 }
@@ -41,6 +48,9 @@ const snapshot = () =>
     s.enemies.length,
     s.result,
     s.repeat,
+    s.workers.map((w) => [w.id, w.job, w.target, !!w.work, w.blocked]),
+    s.unlocked,
+    s.plots.map((p) => p.plan),
     hint(),
     tool,
     s.units.filter((u) => u.x < gate.x).length,
@@ -57,6 +67,9 @@ const scene = new MapScene(
   () => update(),
 );
 function App() {
+  const [panel, open] = useState<"staff" | "plan" | null>(null);
+  const plan = s.plots[0].plan;
+  const same = s.plots.every((p) => p.plan === plan);
   const [, set] = useState(snapshot);
   useEffect(() => {
     let last = snapshot();
@@ -107,15 +120,28 @@ function App() {
             ＋
           </button>
         </nav>
+        <div className="management">
+          <button onClick={() => open("staff")}>
+            雇用 {s.workers.length}/{housing.beds}
+          </button>
+          <button onClick={() => open("plan")}>栽培設定</button>
+        </div>
       </article>
       <aside role="status">{hint()}</aside>
       <footer>
         <section>
           <h2>
-            スライム栽培　
+            {same ? crops[plan].name + "栽培" : "混合栽培"}　
             <small>
-              種 {rescue(s) ? "無料" : farm.price + " G"} ・ 成長{" "}
-              {farm.grow / 10}秒
+              {rescue(s)
+                ? "緊急スライム無料"
+                : same
+                  ? "種 " +
+                    crops[plan].price +
+                    " G ・ 成長 " +
+                    crops[plan].grow / 10 +
+                    "秒"
+                  : "栽培設定で確認"}
             </small>
           </h2>
           {(Object.keys(tools) as Tool[]).map((t) => (
@@ -166,6 +192,26 @@ function App() {
         </section>
       </footer>
       <p>ドラッグで移動　・　ピンチ／ホイールで拡大縮小　・　収穫で初出撃</p>
+      {panel && (
+        <div className="shade" onClick={() => open(null)}>
+          <div
+            className="panel"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button className="close" onClick={() => open(null)}>
+              閉じる
+            </button>
+            {panel === "staff" ? (
+              <Staff s={s} send={send} />
+            ) : (
+              <Plans s={s} send={send} />
+            )}
+            <div role="alert">{s.clock < until ? message : ""}</div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

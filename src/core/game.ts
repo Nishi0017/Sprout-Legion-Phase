@@ -1,12 +1,34 @@
 import Decimal from "break_eternity.js";
-import { plots, farm, slime, foe, waves, gate } from "../content/rules";
-export type Tool = "plant" | "water" | "harvest";
+import {
+  plots,
+  farm,
+  crops,
+  jobs,
+  housing,
+  obstacles,
+  type Crop,
+  foe,
+  waves,
+  gate,
+} from "../content/rules";
+import { hireCost, release, work, type Worker } from "./workers";
+export type Tool = keyof typeof jobs;
 type Action =
+  | { type: "hire"; job: Tool }
+  | { type: "fire"; id: number }
+  | { type: "research"; crop: Crop }
+  | { type: "plan"; crop: Crop; from: number; to: number }
   | { type: Tool; index: number }
   | { type: "wave"; wave: number }
   | { type: "repeat" };
-type Plot = { stage: "empty" | "seed" | "wet" | "ready"; left: number };
+type Plot = {
+  plan: Crop;
+  crop: Crop;
+  stage: "empty" | "seed" | "wet" | "ready";
+  left: number;
+};
 export type Unit = {
+  crop: Crop;
   id: number;
   x: number;
   y: number;
@@ -16,6 +38,9 @@ export type Unit = {
 };
 export type State = {
   money: string;
+  workers: Worker[];
+  blocked: number[];
+  unlocked: Crop[];
   plots: Plot[];
   units: Unit[];
   queue: Unit[];
@@ -34,7 +59,15 @@ export type State = {
 export function initial(): State {
   return {
     money: String(farm.gold),
-    plots: plots.map(() => ({ stage: "empty", left: 0 })),
+    workers: [],
+    blocked: [...obstacles],
+    unlocked: ["slime"],
+    plots: plots.map(() => ({
+      plan: "slime",
+      crop: "slime",
+      stage: "empty",
+      left: 0,
+    })),
     units: [],
     queue: [],
     enemies: [],
@@ -59,7 +92,7 @@ export function rescue(s: State) {
   );
 }
 function unit(s: State, x: number, y: number, hp: number): Unit {
-  return { id: s.nextId++, x, y, hp, cool: 0, hit: 0 };
+  return { crop: "slime", id: s.nextId++, x, y, hp, cool: 0, hit: 0 };
 }
 function begin(s: State, w: number) {
   s.wave = w;
@@ -72,6 +105,52 @@ function begin(s: State, w: number) {
   );
 }
 export function command(s: State, a: Action): string {
+  if (a.type === "hire") {
+    if (!Object.hasOwn(jobs, a.job)) return "職種が無効です";
+    if (s.workers.length >= housing.beds) return "住宅が満員です";
+    const price = hireCost(s, a.job);
+    if (new Decimal(s.money).lt(price)) return "雇用資金が不足しています";
+    s.money = new Decimal(s.money).sub(price).toString();
+    s.workers.push({
+      job: a.job,
+      id: s.nextId++,
+      tile: housing.door,
+      next: housing.door,
+      route: [],
+      progress: 0,
+      work: 0,
+      cursor: 0,
+      target: null,
+      blocked: "",
+    });
+    return "";
+  }
+  if (a.type === "fire") {
+    const i = s.workers.findIndex((w) => w.id === a.id);
+    if (i < 0) return "対象の係がいません";
+    s.workers.splice(i, 1);
+    return "";
+  }
+  if (a.type === "research") {
+    if (!Object.hasOwn(crops, a.crop) || s.unlocked.includes(a.crop))
+      return "研究対象が無効です";
+    const price = crops[a.crop].research;
+    if (new Decimal(s.money).lt(price)) return "研究資金が不足しています";
+    s.money = new Decimal(s.money).sub(price).toString();
+    s.unlocked.push(a.crop);
+    return "";
+  }
+  if (a.type === "plan") {
+    if (!s.unlocked.includes(a.crop)) return "先に研究してください";
+    if (!plots[a.from] || !plots[a.to]) return "畑の範囲が無効です";
+    const [x, y] = plots[a.from],
+      [endX, endY] = plots[a.to];
+    plots.forEach(([u, v], i) => {
+      if ((u - x) * (u - endX) <= 0 && (v - y) * (v - endY) <= 0)
+        s.plots[i].plan = a.crop;
+    });
+    return "";
+  }
   if (a.type === "repeat") {
     s.repeat = !s.repeat;
     if (!s.repeat) s.restart = 0;
@@ -94,30 +173,36 @@ export function command(s: State, a: Action): string {
   if (a.type === "plant") {
     if (p.stage !== "empty") return "空いた畑を選んでください";
     const money = new Decimal(s.money);
+    const kind = rescue(s) ? "slime" : p.plan;
     if (rescue(s)) {
       s.wave = 1;
       s.result = "idle";
       s.enemies = [];
       s.restart = 0;
       s.gateHP = gate.hp;
-    } else if (money.lt(farm.price))
+    } else if (money.lt(crops[kind].price))
       return "資金不足です。育成・出撃を進めましょう";
-    else s.money = money.sub(farm.price).toString();
+    else s.money = money.sub(crops[kind].price).toString();
+    p.crop = kind;
     p.stage = "seed";
   } else if (a.type === "water") {
     if (p.stage !== "seed") return "種まき済みの畑に水をやりましょう";
     p.stage = "wet";
-    p.left = farm.grow;
+    p.left = crops[p.crop].grow;
   } else if (a.type === "harvest") {
-    if (p.stage !== "ready") return "葉の付いたスライムが収穫できます";
+    if (p.stage !== "ready") return "成長が完了した畑を選んでください";
     const waiting = s.units.length >= farm.active;
     if (waiting && s.queue.length >= farm.queue)
       return "出撃・待機とも満員です。畑で収穫を待ちます";
     const [x, y] = plots[a.index];
-    (waiting ? s.queue : s.units).push(unit(s, x, y, slime.hp));
+    (waiting ? s.queue : s.units).push({
+      ...unit(s, x, y, crops[p.crop].hp),
+      crop: p.crop,
+    });
     p.stage = "empty";
     if (s.result === "idle" || s.result === "lost") begin(s, s.wave);
   } else return "無効な操作です";
+  for (const w of s.workers) if (w.target === a.index) release(w);
   return "";
 }
 function gain(s: State, n: number, message: string) {
@@ -145,33 +230,49 @@ export function tick(s: State) {
   s.clock++;
   for (const p of s.plots)
     if (p.stage === "wet" && --p.left === 0) p.stage = "ready";
+  if (s.workers.length)
+    work(s, rescue(s), (type, index) => command(s, { type, index }));
   if (s.restart > 0 && --s.restart === 0 && s.repeat) begin(s, s.wave);
   const def = waves[s.wave - 1];
   for (const u of [...s.units, ...s.enemies]) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
   }
+  const tanks = s.units.filter((u) => u.crop === "mash" && u.x >= gate.x);
   for (const u of s.units) {
+    const stats = crops[u.crop];
     if (u.x < gate.x || s.result !== "fight") {
-      walk(u, gate.x, gate.y, slime.speed);
+      walk(u, gate.x, gate.y, stats.speed);
       continue;
     }
     const e = nearest(u, s.enemies);
     if (!e) continue;
-    if (Math.abs(e.x - u.x) > slime.range) walk(u, e.x, gate.y, slime.speed);
+    const front = Math.max(gate.x, ...tanks.map((t) => t.x));
+    const limit =
+      u.crop === "mash" || !tanks.length
+        ? Infinity
+        : front - (u.crop === "thorn" ? 2 : 0.15);
+    if (Math.abs(e.x - u.x) > stats.range)
+      walk(u, Math.max(gate.x, Math.min(e.x, limit)), gate.y, stats.speed);
     else if (!u.cool) {
-      hit(e, slime.damage);
-      u.cool = slime.interval;
+      hit(e, stats.damage);
+      u.cool = stats.interval;
       if (!e.hp) gain(s, def.bounty, "討伐");
     }
   }
   if (s.result !== "fight") return;
   s.enemies = s.enemies.filter((e) => e.hp);
   for (const e of s.enemies) {
-    const target = nearest(
+    const guard = nearest(
       e,
-      s.units.filter((u) => u.x >= gate.x),
+      tanks.filter((t) => Math.abs(e.x - t.x) <= foe.range),
     );
+    const target =
+      guard ??
+      nearest(
+        e,
+        s.units.filter((u) => u.x >= gate.x),
+      );
     const x = target?.x ?? gate.x;
     if (Math.abs(e.x - x) > foe.range) walk(e, x, gate.y, foe.speed);
     else if (!e.cool) {

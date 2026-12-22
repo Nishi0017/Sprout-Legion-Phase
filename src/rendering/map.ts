@@ -1,6 +1,7 @@
 import Phaser from "phaser";
-import { gate, plots, slime, waves, farm, stepMs } from "../content/rules";
+import { gate, plots, crops, waves, stepMs } from "../content/rules";
 import { tick, type State, type Unit } from "../core/game";
+import { duration } from "../core/workers";
 import { artwork, pixel } from "./art";
 
 export class MapScene extends Phaser.Scene {
@@ -137,11 +138,38 @@ export class MapScene extends Phaser.Scene {
       }
       if (p.stage === "wet") {
         image("tile" + i, "leaves", x, y);
-        bar(x, y + 9, 1 - p.left / farm.grow, 0x75ddff);
+        bar(x, y + 9, 1 - p.left / crops[p.crop].grow, 0x75ddff);
       }
       if (p.stage === "ready")
-        image("tile" + i, "sprout", x, y + Math.sin(time / 180));
+        image("tile" + i, p.crop, x, y + Math.sin(time / 180));
     });
+    for (const w of s.workers) {
+      const t = w.progress
+        ? (w.progress - 1 + this.timer / stepMs) / duration(w.next)
+        : 0;
+      const x = pixel((w.tile % 8) + ((w.next % 8) - (w.tile % 8)) * t);
+      const y = pixel(
+        Math.floor(w.tile / 8) +
+          (Math.floor(w.next / 8) - Math.floor(w.tile / 8)) * t,
+      );
+      const bob = Math.sin(time / (w.work ? 55 : w.progress ? 85 : 310) + w.id);
+      const dx = w.job === "water" ? -4 : w.job === "plant" ? 4 : 0;
+      image(
+        "worker" + w.id,
+        w.job,
+        x + dx,
+        y + bob * (w.work ? 4 : w.progress ? 2 : 1),
+      );
+      if (w.target !== null) {
+        const [tx, ty] = plots[w.target];
+        const color = { plant: 0xffed88, water: 0x5ee6ff, harvest: 0xff8966 }[
+          w.job
+        ];
+        g.lineStyle(2, color).strokeRect(tx * 32 + 2, ty * 32 + 2, 28, 28);
+        if (w.work)
+          g.fillStyle(color).fillCircle((pixel(tx) + x) / 2, y + bob * 4, 3);
+      }
+    }
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
     const draw = (u: Unit, i: number, ally: boolean) => {
       const before = this.last.get(u.id) ?? [u.x, u.y];
@@ -159,13 +187,23 @@ export class MapScene extends Phaser.Scene {
             [0, -25, 25, -50, 50][i % 5] +
           Math.sin(time / 116 + i) * 2,
       );
-      image(String(u.id), ally ? "sprout" : "enemy", x, y);
+      image(String(u.id), ally ? u.crop : "enemy", x, y);
       bar(
         x,
         y - 19,
-        u.hp / (ally ? slime.hp : waves[s.wave - 1].hp),
+        u.hp / (ally ? crops[u.crop].hp : waves[s.wave - 1].hp),
         ally ? 0x97ec65 : 0xff7669,
       );
+      if (ally && u.crop === "thorn" && u.cool > crops.thorn.interval - 3) {
+        const target = s.enemies.find((e) => e.hit);
+        if (target)
+          g.lineStyle(2, 0xfffa8c).lineBetween(
+            x,
+            y,
+            pixel(target.x),
+            pixel(target.y),
+          );
+      }
       if (u.hit) {
         g.fillStyle(0xfff2ba)
           .fillRect(x - 7, y, 14, 3)
