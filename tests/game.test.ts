@@ -414,10 +414,10 @@ it("保存復元、旧版移行、破損や重複IDを拒否", () => {
   run(copy.state, 150);
   run(s, 150);
   expect(copy.state).toEqual(s);
-  expect(decode(raw.replace('"version":2', '"version":0')).version).toBe(2);
+  expect(decode(raw.replace('"version":3', '"version":0')).version).toBe(3);
   for (const invalid of [
     "broken",
-    raw.replace('"version":2', '"version":3'),
+    raw.replace('"version":3', '"version":4'),
     raw.replace('"stock":0', '"stock":-1'),
   ])
     expect(() => decode(invalid)).toThrow();
@@ -624,9 +624,147 @@ it("Phase 4の形式から畑・資金・取り置きを維持して移行", () 
     state: { ...old, souls: { slime: 2, mash: 1, thorn: 0 } },
   });
   const loaded = decode(raw);
-  expect(loaded.version).toBe(2);
+  expect(loaded.version).toBe(3);
   expect(loaded.state.held).toEqual(s.held);
   expect(loaded.state.money).toBe("49");
   expect(loaded.state.souls.boar).toBe(0);
   expect(loaded.state.souls.slime).toBe(2);
+});
+
+import type { LabAction } from "../src/core/life";
+import { economy } from "../src/content/rules";
+function labGame() {
+  const s = initial();
+  s.money = "500";
+  s.best = 3;
+  s.unlocked.push("mash");
+  s.advanced = true;
+  s.stock = 20;
+  return s;
+}
+const task = (s: State, task: LabAction["task"]) =>
+  command(s, { type: "lab", task });
+it("v2から移行し、研究員の二重雇用を拒否、離席中の研究で順次解放", () => {
+  const raw = JSON.parse(encode(labGame(), 0));
+  raw.version = 2;
+  delete raw.state.lab;
+  delete raw.state.souls.fairy;
+  const save = decode(JSON.stringify(raw));
+  const s = save.state;
+  expect(s.souls.fairy).toBe(0);
+  expect(task(s, "auto")).toBeTruthy();
+  expect(task(s, "hire")).toBe("");
+  expect(task(s, "hire")).toBeTruthy();
+  expect(s.money).toBe("380");
+  expect(task(s, "study")).toBeTruthy();
+  resume(save, 108000);
+  expect(s.lab.points).toBe(18);
+  for (let i = 0; i < 3; i++) expect(task(s, "study")).toBe("");
+  expect(s.lab.points).toBe(0);
+  expect(task(s, "study")).toBeTruthy();
+});
+it("召喚で最後の取り置きを守り、素材を一度だけ消費し、保存後も一度だけ出撃", () => {
+  const s = labGame();
+  Object.assign(s.lab, { scientist: true, era: 1 });
+  s.souls.slime = 2;
+  command(s, { type: "reserve", index: 0, crop: "slime", count: 2 });
+  grow(s);
+  harvest(s);
+  expect(task(s, "fairy")).toBeTruthy();
+  expect(s.souls.slime).toBe(2);
+  grow(s);
+  harvest(s);
+  expect(task(s, "fairy")).toBe("");
+  expect(task(s, "fairy")).toBeTruthy();
+  expect([s.stock, s.souls.slime, s.held.length]).toEqual([18, 0, 1]);
+  run(s, 25);
+  const copy = decode(encode(s, 0)).state;
+  expect(task(copy, "collect")).toBeTruthy();
+  run(copy, 25);
+  expect(task(copy, "collect")).toBe("");
+  expect(task(copy, "collect")).toBeTruthy();
+  expect(copy.units.map((u) => u.crop)).toEqual(["fairy"]);
+  expect(copy.result).toBe("fight");
+  expect(copy.souls.fairy).toBe(0);
+});
+it("加工・培養・上位召喚の収支と自動売却の残量", () => {
+  const s = labGame();
+  Object.assign(s.lab, { scientist: true, era: 3 });
+  s.souls.slime = 6;
+  command(s, { type: "reserve", index: 0, crop: "slime", count: 4 });
+  for (let i = 0; i < 4; i++) {
+    grow(s);
+    harvest(s);
+  }
+  expect(task(s, "mist")).toBeTruthy();
+  for (const k of ["fluid", "fluid", "parts", "mist"] as const)
+    expect(task(s, k)).toBe("");
+  run(s, 60);
+  expect(task(s, "collect")).toBe("");
+  expect(task(s, "queen")).toBe("");
+  expect([
+    s.stock,
+    s.souls.slime,
+    s.held.length,
+    s.lab.parts,
+    s.lab.fluid,
+  ]).toEqual([7, 0, 1, 0, 0]);
+  s.stock = 25;
+  const gold = Number(s.money);
+  task(s, "auto");
+  run(s, 2);
+  expect(s.stock).toBe(10);
+  expect(Number(s.money)).toBe(gold + 15 * economy.sale);
+});
+it("精霊は最大HPまで回復、支援と弱体は重複しない", () => {
+  const s = labGame();
+  grow(s);
+  harvest(s);
+  const u = s.units[0];
+  u.x = gate.x;
+  u.hp = 10;
+  const e = s.enemies[0];
+  e.x = gate.x;
+  e.hp = 100;
+  for (const crop of ["fairy", "forge", "forge", "mist", "mist"] as const)
+    s.units.push({
+      ...u,
+      id: s.nextId++,
+      crop,
+      hp: 12,
+      cool: crop === "fairy" ? 0 : 10,
+    });
+  s.wave = 3;
+  tick(s);
+  expect(e.hp).toBe(95);
+  expect(u.hp).toBe(11);
+});
+
+it("製造完了時に待機列が満員なら保持し、空きができた時だけ出撃", () => {
+  const s = labGame();
+  Object.assign(s.lab, { scientist: true, era: 2 });
+  expect(task(s, "parts")).toBe("");
+  expect(task(s, "parts")).toBe("");
+  expect(task(s, "forge")).toBe("");
+  expect(s.stock).toBe(14);
+  const after = resume(decode(encode(s, 0)), 16000).save.state;
+  expect(after.lab.left).toBe(0);
+  const ally = () => ({
+    crop: "slime" as const,
+    id: after.nextId++,
+    x: 3,
+    y: 3,
+    hp: 12,
+    cool: 0,
+    hit: 0,
+  });
+  after.units = Array.from({ length: farm.active }, ally);
+  after.queue = Array.from({ length: farm.queue }, ally);
+  expect(task(after, "collect")).toBeTruthy();
+  expect(after.lab.product).toBe("forge");
+  after.queue.pop();
+  expect(task(after, "collect")).toBe("");
+  expect(after.queue.at(-1)?.crop).toBe("forge");
+  expect(after.queue.length).toBe(farm.queue);
+  expect(after.stock).toBe(14);
 });

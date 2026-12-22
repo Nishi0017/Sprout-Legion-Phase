@@ -73,6 +73,7 @@ const snapshot = () =>
     s.cart.load,
     s.held.length,
     s.souls,
+    s.lab,
     s.power,
     s.army,
     s.plots.map((p) => p.targets),

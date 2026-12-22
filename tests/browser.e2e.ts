@@ -376,3 +376,53 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
   expect(errors).toEqual([]);
   await page.close();
 });
+
+test("スマホで研究員を雇い、工房で加工・製造して再読込後に出撃", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap({ timeout: 6000 });
+  await tap("経営");
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save",
+      data = JSON.parse(localStorage.getItem(key)!);
+    Object.assign(data.state, {
+      advanced: true,
+      best: 3,
+      unlocked: ["slime", "mash"],
+      money: "300",
+      stock: 20,
+    });
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  const open = async () => {
+    await page.reload();
+    await tap("経営");
+    await tap("里");
+    await page.locator("summary").filter({ hasText: "生命研究所" }).tap();
+  };
+  await open();
+  await tap("住み込み研究員を雇用 120 G");
+  for (const name of ["魔法農業へ進む 3 pt", "魔導産業へ進む 6 pt"]) {
+    await expect(page.getByRole("button", { name })).toBeEnabled({
+      timeout: 22000,
+    });
+    await tap(name);
+  }
+  await tap("部品を加工（素材2）");
+  await tap("部品を加工（素材2）");
+  await tap("工房・炉心ゴーレム（支援）");
+  await open();
+  await expect(
+    page.getByRole("button", { name: "炉心ゴーレム出撃" }),
+  ).toBeEnabled({ timeout: 12000 });
+  await tap("炉心ゴーレム出撃");
+  await expect(page.locator("header")).toContainText("軍団 1/12");
+  await page.close();
+});

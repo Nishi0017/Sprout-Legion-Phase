@@ -1,3 +1,4 @@
+import { life } from "./life";
 export const stepMs = 100;
 export const plots = [
   [3, 3],
@@ -157,7 +158,7 @@ export const creatures = {
     role: "遠距離",
   },
 };
-export const fighters = { ...crops, ...creatures };
+export const fighters = { ...crops, ...creatures, ...life };
 export type Species = keyof typeof fighters;
 export const buildings = {
   ...methods,
@@ -200,6 +201,10 @@ export const affinity = {
   turtle: "水",
   fin: "水",
   koi: "火",
+  fairy: "草",
+  forge: "火",
+  mist: "水",
+  queen: "草",
   slime: "無",
   mash: "草",
   thorn: "草",

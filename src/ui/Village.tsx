@@ -1,3 +1,4 @@
+import { Lab } from "./Lab";
 import {
   methods,
   specialists,
@@ -35,6 +36,7 @@ export function Village({
       <h3>
         生き物の里　<small>倉庫素材 {s.stock}</small>
       </h3>
+      <Lab s={s} send={send} />
       <p>
         倉庫の敵素材1個を加工します。餌・釣具は各{rules.limit}
         個まで保管できます。

@@ -1,3 +1,4 @@
+import { lab } from "./life";
 import { batch, type Batch } from "./village";
 import { special } from "../content/rules";
 import Decimal from "break_eternity.js";
@@ -44,7 +45,20 @@ export function estate() {
     army: 0,
     stock: 0,
     loot: 0,
-    souls: { boar: 0, turtle: 0, fin: 0, koi: 0, slime: 0, mash: 0, thorn: 0 },
+    lab: lab(),
+    souls: {
+      fairy: 0,
+      forge: 0,
+      mist: 0,
+      queen: 0,
+      boar: 0,
+      turtle: 0,
+      fin: 0,
+      koi: 0,
+      slime: 0,
+      mash: 0,
+      thorn: 0,
+    },
     cart: { tile: rule.exit, load: 0, progress: 0, next: rule.exit },
     held: [] as Unit[],
   };

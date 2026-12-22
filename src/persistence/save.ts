@@ -1,3 +1,5 @@
+import { lab } from "../core/life";
+import { labRules, products, recipes } from "../content/life";
 import {
   special,
   specialists,
@@ -44,7 +46,24 @@ const state = z.object({
   revision: int,
   stock: int,
   loot: int.max(economy.buffer),
+  lab: z
+    .object({
+      era: int.max(3),
+      scientist: z.boolean(),
+      points: int.max(labRules.cap),
+      progress: int.max(labRules.period - 1),
+      auto: z.boolean(),
+      parts: int.max(labRules.cap),
+      fluid: int.max(labRules.cap),
+      product: z.enum(products).nullable(),
+      left: int,
+    })
+    .default(lab),
   souls: z.object({
+    fairy: int.default(0),
+    forge: int.default(0),
+    mist: int.default(0),
+    queen: int.default(0),
     slime: int,
     mash: int,
     thorn: int,
@@ -120,16 +139,21 @@ const state = z.object({
   awayWave: z.int().min(-1).default(-1),
   lastCleared: int.default(0),
 });
-export type Save = { version: 2; savedAt: number; state: State };
+export type Save = { version: 3; savedAt: number; state: State };
 export const key = "sprout-legion.save",
   backup = key + ".previous";
 export function encode(s: State, savedAt: number) {
-  return JSON.stringify({ version: 2, savedAt, state: s });
+  return JSON.stringify({ version: 3, savedAt, state: s });
 }
 export function decode(raw: string): Save {
   const data = z
     .object({
-      version: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+      version: z.union([
+        z.literal(0),
+        z.literal(1),
+        z.literal(2),
+        z.literal(3),
+      ]),
       savedAt: int,
       state,
     })
@@ -150,6 +174,14 @@ export function decode(raw: string): Save {
   );
   const unique = (values: number[]) => new Set(values).size === values.length;
   if (
+    (!s.advanced && s.lab.scientist) ||
+    (!s.lab.scientist && (s.lab.era || s.lab.points || s.lab.progress)) ||
+    (s.lab.era < 2 && (s.lab.auto || s.lab.parts)) ||
+    (s.lab.era < 3 && s.lab.fluid) ||
+    (s.lab.product
+      ? s.lab.era < recipes[s.lab.product].era ||
+        s.lab.left > recipes[s.lab.product].ticks
+      : s.lab.left > 0) ||
     (!s.advanced && s.studies.length > 0) ||
     (s.advanced &&
       (s.best < villageRules.wave || !s.unlocked.includes("mash"))) ||
@@ -221,5 +253,5 @@ export function decode(raw: string): Save {
     )
   )
     throw Error("無効な経路");
-  return { ...data, version: 2 };
+  return { ...data, version: 3 };
 }

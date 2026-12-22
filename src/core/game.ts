@@ -1,3 +1,5 @@
+import { advanceLab, operate, type LabAction } from "./life";
+import { labRules } from "../content/life";
 import {
   growVillage,
   village,
@@ -37,6 +39,7 @@ import { hireCost, release, work, type Worker } from "./workers";
 export type Tool = keyof typeof jobs;
 export type Job = Tool | Method;
 type Action =
+  | LabAction
   | VillageAction
   | { type: "away"; wave: number }
   | Management
@@ -136,6 +139,17 @@ function begin(s: State, w: number) {
   );
 }
 export function command(s: State, a: Action, farmOnly = false): string {
+  if (a.type === "lab") {
+    const error = operate(s, a.task);
+    if (
+      !error &&
+      a.task === "collect" &&
+      !farmOnly &&
+      (s.result === "idle" || s.result === "lost")
+    )
+      begin(s, s.wave);
+    return error;
+  }
   if (
     a.type === "advance" ||
     a.type === "study" ||
@@ -317,6 +331,7 @@ function nearest(from: Unit, targets: Unit[]) {
 export function tick(s: State, farmOnly = false) {
   s.clock++;
   transport(s);
+  advanceLab(s);
   growVillage(s);
   for (const p of s.plots)
     if (p.stage === "wet" && --p.left === 0) p.stage = "ready";
@@ -343,6 +358,9 @@ export function tick(s: State, farmOnly = false) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
   }
+  const present = (crop: Species) =>
+    s.units.some((u) => u.crop === crop && u.x >= gate.x && u.hp > 0);
+  const boost = present("forge") ? labRules.boost : 0;
   const tanks = s.units.filter(
     (u) => fighters[u.crop].role === "タンク" && u.x >= gate.x,
   );
@@ -351,6 +369,22 @@ export function tick(s: State, farmOnly = false) {
     if (u.x < gate.x || s.result !== "fight") {
       walk(u, gate.x, gate.y, stats.speed);
       continue;
+    }
+    if (stats.role === "回復" && !u.cool) {
+      const ally = nearest(
+        u,
+        s.units.filter(
+          (t) =>
+            t.x >= gate.x &&
+            t.hp < fighters[t.crop].hp &&
+            Math.abs(t.x - u.x) <= stats.range,
+        ),
+      );
+      if (ally) {
+        ally.hp = Math.min(fighters[ally.crop].hp, ally.hp + labRules.heal);
+        u.cool = stats.interval;
+        continue;
+      }
     }
     const e = nearest(u, s.enemies);
     if (!e) continue;
@@ -367,7 +401,7 @@ export function tick(s: State, farmOnly = false) {
         Math.max(
           1,
           Math.floor(
-            (stats.damage + s.power) *
+            (stats.damage + s.power + boost) *
               multiplier(affinity[u.crop], elements[s.wave - 1]),
           ),
         ),
@@ -399,7 +433,7 @@ export function tick(s: State, farmOnly = false) {
           Math.max(
             1,
             Math.floor(
-              def.damage *
+              (def.damage - (present("mist") ? labRules.weak : 0)) *
                 multiplier(elements[s.wave - 1], affinity[target.crop]),
             ),
           ),
