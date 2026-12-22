@@ -51,6 +51,21 @@ const snapshot = () =>
     session.status,
     session.report,
     session.savedAt,
+    s.advanced,
+    s.studies,
+    s.feed,
+    s.gear,
+    s.advanced
+      ? s.sites
+          .filter((b) => b.batch)
+          .map(({ batch: p }) => [
+            p?.ready,
+            p?.fry,
+            p?.paused,
+            p?.parent?.id,
+            Math.ceil((p?.remaining ?? 0) / 10),
+          ])
+      : null,
     s.money,
     s.revision,
     s.stock,

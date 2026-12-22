@@ -1,3 +1,5 @@
+import { Village } from "./Village";
+import { special } from "../content/rules";
 import { useState } from "react";
 import type { State, command } from "../core/game";
 import { beds, price, stockLimit, holdLimit } from "../core/estate";
@@ -27,7 +29,7 @@ export function Economy({
     <>
       <h2>経営　{s.money} G</h2>
       <div className="row">
-        {["建設", "在庫", "研究"].map((name) => (
+        {["建設", "在庫", "研究", "里"].map((name) => (
           <button
             key={name}
             aria-pressed={tab === name}
@@ -37,6 +39,7 @@ export function Economy({
           </button>
         ))}
       </div>
+      {tab === "里" && <Village s={s} send={send} />}
       {tab === "建設" && (
         <>
           <p>
@@ -99,14 +102,16 @@ export function Economy({
             </>
           ) : (
             <div className="beds">
-              {(Object.keys(buildings) as Building[]).map((kind) => (
-                <button
-                  key={kind}
-                  onClick={() => send({ type: "build", tile, kind })}
-                >
-                  {buildings[kind].name} {buildings[kind].cost} G
-                </button>
-              ))}
+              {(Object.keys(buildings) as Building[])
+                .filter((k) => !special(k) || s.studies.includes(k))
+                .map((kind) => (
+                  <button
+                    key={kind}
+                    onClick={() => send({ type: "build", tile, kind })}
+                  >
+                    {buildings[kind].name} {buildings[kind].cost} G
+                  </button>
+                ))}
             </div>
           )}
           {plot && source === null && (

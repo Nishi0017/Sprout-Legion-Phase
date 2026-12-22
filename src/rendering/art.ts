@@ -190,6 +190,22 @@ export function artwork(scene: Phaser.Scene, s: State) {
   for (const b of s.sites) {
     const x = (b.tile % 8) * 32,
       y = Math.floor(b.tile / 8) * 32;
+    if (b.batch) {
+      rect(x + 1, y + 1, 30, 30, "#514157");
+      rect(x + 3, y + 3, 26, 26, b.kind === "ranch" ? "#9dc85b" : "#48aad5");
+      if (b.kind === "ranch") {
+        for (let j = 0; j < 3; j++) {
+          rect(x + 4, y + 6 + j * 9, 24, 3, "#ab5b36");
+          rect(x + 6 + j * 9, y + 4, 3, 24, "#ffce76");
+        }
+      } else {
+        for (let j = 0; j < 3; j++)
+          rect(x + 5 + j * 5, y + 5 + j * 8, 10, 2, "#9beffd");
+        if (b.kind === "pier")
+          for (let j = 0; j < 4; j++)
+            rect(x + 2 + j * 5, y + 14, 4, 10, "#975437");
+      }
+    }
     if (b.kind === "house" || b.kind === "store") {
       const store = b.kind === "store";
       rect(x + 2, y + 9, 28, 22, "#65404a");
@@ -217,6 +233,47 @@ export function artwork(scene: Phaser.Scene, s: State) {
   texture.refresh();
   if (scene.textures.exists("enemy")) return;
   for (const [key, rows] of Object.entries({
+    ranch: worker("g"),
+    pond: worker("v"),
+    pier: worker("w"),
+    boar: [
+      "..kk...kk....",
+      "..kbkkkbk....",
+      ".kbbbbbbbk...",
+      "kbbppppbbkk..",
+      "kbppppbkwkdk.",
+      "kbbbbbbkkrrrk",
+      "kwbbbbwwkrrrk",
+      ".kkkkkkkkkkk.",
+      "..kk...kk....",
+    ],
+    turtle: [
+      "...kkkkk.....",
+      "..kggllgk....",
+      ".kglgllggkkk.",
+      "kgggggggkccck",
+      "klllllllkckck",
+      ".kccccccccck.",
+      "..kkk..kkk...",
+    ],
+    fin: [
+      ".....kk......",
+      "k..kkcckk....",
+      "kckcwwccckk..",
+      ".kcccwcckwck.",
+      "kckcccccckk..",
+      "k..kkcckk....",
+      ".....kk......",
+    ],
+    koi: [
+      ".....kyk.....",
+      "k..kkrrrkk...",
+      "krkrwwrrykk..",
+      ".kyyrryykwrk.",
+      "krkrrrrrrkk..",
+      "k..kkrrkk....",
+      ".....kyk.....",
+    ],
     enemy,
     slime: sprout,
     leaves,

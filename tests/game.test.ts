@@ -414,10 +414,10 @@ it("保存復元、旧版移行、破損や重複IDを拒否", () => {
   run(copy.state, 150);
   run(s, 150);
   expect(copy.state).toEqual(s);
-  expect(decode(raw.replace('"version":1', '"version":0')).version).toBe(1);
+  expect(decode(raw.replace('"version":2', '"version":0')).version).toBe(2);
   for (const invalid of [
     "broken",
-    raw.replace('"version":1', '"version":2'),
+    raw.replace('"version":2', '"version":3'),
     raw.replace('"stock":0', '"stock":-1'),
   ])
     expect(() => decode(invalid)).toThrow();
@@ -507,4 +507,126 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
   expect(replay.gold).toBeGreaterThan(0);
   expect(replay.save.state.best).toBe(10);
   expect(decode(encode(replay.save.state, 61000)).state.lots).toBe(2);
+});
+
+import { specialists, type Method } from "../src/content/rules";
+function villageGame(method: Method) {
+  const s = initial();
+  s.money = "1500";
+  s.best = 3;
+  command(s, { type: "research", crop: "mash" });
+  expect(command(s, { type: "advance" })).toBe("");
+  expect(command(s, { type: "study", method })).toBe("");
+  expect(command(s, { type: "build", kind: method, tile: 18 })).toBe("");
+  return s;
+}
+const tendSite = (s: State) => command(s, { type: "tend", tile: 18 });
+it("昇格と研究の条件を満たすまで建設・雇用を拒否", () => {
+  const s = initial();
+  s.money = "500";
+  expect(command(s, { type: "advance" })).toBeTruthy();
+  s.best = 3;
+  expect(command(s, { type: "advance" })).toBeTruthy();
+  command(s, { type: "research", crop: "mash" });
+  expect(command(s, { type: "advance" })).toBe("");
+  for (const method of specialists) {
+    expect(command(s, { type: "build", kind: method, tile: 18 })).toBeTruthy();
+    expect(command(s, { type: "hire", job: method })).toBeTruthy();
+  }
+  expect(s.money).toBe("440");
+});
+it("牧畜の親は取り置きから移動し、子のみ出撃、育成中の撤去拒否と返却", () => {
+  const s = villageGame("ranch");
+  expect(tendSite(s)).toContain("親");
+  command(s, { type: "reserve", crop: "mash", index: 0, count: 1 });
+  command(s, { type: "plan", crop: "mash", from: 0, to: 0 });
+  grow(s);
+  run(s, 70);
+  harvest(s);
+  const parent = s.held[0].id;
+  expect(tendSite(s)).toBe("");
+  expect(s.held).toHaveLength(0);
+  expect(tendSite(s)).toContain("餌不足");
+  s.stock = 1;
+  command(s, { type: "craft", item: "feed" });
+  expect(tendSite(s)).toBe("");
+  expect(command(s, { type: "remove", tile: 18 })).toBeTruthy();
+  expect(command(s, { type: "move", tile: 18, to: 17 })).toBe("");
+  const copy = decode(encode(s, 0)).state;
+  run(copy, 120);
+  command(copy, { type: "tend", tile: 17 });
+  expect(copy.units.map((u) => u.crop)).toEqual(["boar"]);
+  expect(command(copy, { type: "retire", tile: 17 })).toBe("");
+  expect(copy.held[0].id).toBe(parent);
+  expect(copy.feed).toBe(3);
+});
+it("池の稚体・餌は一度だけ消費し、供給後は養殖員が再開", () => {
+  const s = villageGame("pond");
+  command(s, { type: "hire", job: "pond" });
+  const money = Number(s.money);
+  run(s, 80);
+  expect(s.workers[0].blocked).toBe("餌不足");
+  expect(Number(s.money)).toBe(money - 4);
+  expect(command(s, { type: "craft", item: "feed" })).toBeTruthy();
+  s.stock = 1;
+  command(s, { type: "craft", item: "feed" });
+  run(s, 212);
+  expect(s.units.map((u) => u.crop)).toEqual(["turtle", "turtle"]);
+  expect(s.feed).toBe(2);
+});
+it("釣りは中断・再開で抽選が変化せず、希少種・通常種を再現", () => {
+  const s = villageGame("pier");
+  expect(tendSite(s)).toContain("釣具不足");
+  s.gear = 40;
+  tendSite(s);
+  run(s, 30);
+  const copy = decode(encode(s, 0)).state;
+  function catchList(state: State) {
+    const list = [];
+    for (let i = 0; i < 40; i++) {
+      run(state, 90);
+      list.push(state.sites.at(-1)!.batch!.ready[0]);
+      state.sites.at(-1)!.batch!.ready = [];
+      if (i < 39) tendSite(state);
+    }
+    return list;
+  }
+  const result = catchList(s);
+  expect(result).toEqual(catchList(copy));
+  expect(new Set(result)).toEqual(new Set(["fin", "koi"]));
+  expect(s.gear).toBe(0);
+});
+it("釣り人の予約と手動操作は競合せず離席中も釣具上限を守る", () => {
+  const s = villageGame("pier");
+  s.stock = 1;
+  command(s, { type: "craft", item: "gear" });
+  command(s, { type: "hire", job: "pier" });
+  tick(s);
+  expect(s.workers[0].target).not.toBeNull();
+  tendSite(s);
+  expect(s.workers[0].target).toBeNull();
+  expect(s.gear).toBe(2);
+  command(s, { type: "away", wave: 0 });
+  const after = resume(decode(encode(s, 0)), 120000).save.state;
+  expect(after.units).toHaveLength(3);
+  expect(after.gear).toBe(0);
+  expect(after.workers[0].blocked).toBe("釣具不足");
+});
+it("Phase 4の形式から畑・資金・取り置きを維持して移行", () => {
+  const s = initial();
+  command(s, { type: "reserve", crop: "slime", index: 0, count: 1 });
+  grow(s);
+  harvest(s);
+  const { advanced, studies, feed, gear, seed, ...old } = s;
+  const raw = JSON.stringify({
+    version: 1,
+    savedAt: 123,
+    state: { ...old, souls: { slime: 2, mash: 1, thorn: 0 } },
+  });
+  const loaded = decode(raw);
+  expect(loaded.version).toBe(2);
+  expect(loaded.state.held).toEqual(s.held);
+  expect(loaded.state.money).toBe("49");
+  expect(loaded.state.souls.boar).toBe(0);
+  expect(loaded.state.souls.slime).toBe(2);
 });

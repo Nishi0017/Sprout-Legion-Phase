@@ -1,3 +1,12 @@
+import {
+  special,
+  specialists,
+  creatures,
+  fighters,
+  villageRules,
+  type Species,
+} from "../content/rules";
+import type { Job } from "../core/game";
 import { z } from "zod";
 import {
   buildings,
@@ -15,7 +24,7 @@ const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
 const counts = z.record(crop, int);
 const unit = z.object({
   id: int.positive(),
-  crop,
+  crop: z.enum(Object.keys(fighters) as Species[]),
   home: int.optional(),
   hp: int.positive(),
   x: z.number().min(0).max(24),
@@ -35,11 +44,35 @@ const state = z.object({
   revision: int,
   stock: int,
   loot: int.max(economy.buffer),
-  souls: counts,
+  souls: z.object({
+    slime: int,
+    mash: int,
+    thorn: int,
+    boar: int.default(0),
+    turtle: int.default(0),
+    fin: int.default(0),
+    koi: int.default(0),
+  }),
+  advanced: z.boolean().default(false),
+  studies: z.array(z.enum(specialists)).default([]),
+  seed: int.max(4294967295).default(villageRules.seed),
+  feed: int.max(villageRules.limit).default(0),
+  gear: int.max(villageRules.limit).default(0),
   cart: z.object({ ...moving, load: int.max(economy.cartLoad) }),
   sites: z.array(
     z.object({
       tile: int,
+      batch: z
+        .object({
+          parent: unit.optional(),
+          remaining: int.max(180),
+          ready: z
+            .array(z.enum(Object.keys(creatures) as (keyof typeof creatures)[]))
+            .max(4),
+          fry: int.max(4),
+          paused: z.boolean(),
+        })
+        .optional(),
       kind: z.enum(Object.keys(buildings) as (keyof typeof buildings)[]),
       level: int.min(1).max(3),
     }),
@@ -60,7 +93,7 @@ const state = z.object({
     z.object({
       ...moving,
       id: int.positive(),
-      job: z.enum(Object.keys(jobs) as (keyof typeof jobs)[]),
+      job: z.enum([...Object.keys(jobs), ...specialists] as Job[]),
       route: z.array(int),
       target: int.nullable(),
       work: int,
@@ -87,22 +120,23 @@ const state = z.object({
   awayWave: z.int().min(-1).default(-1),
   lastCleared: int.default(0),
 });
-export type Save = { version: 1; savedAt: number; state: State };
+export type Save = { version: 2; savedAt: number; state: State };
 export const key = "sprout-legion.save",
   backup = key + ".previous";
 export function encode(s: State, savedAt: number) {
-  return JSON.stringify({ version: 1, savedAt, state: s });
+  return JSON.stringify({ version: 2, savedAt, state: s });
 }
 export function decode(raw: string): Save {
   const data = z
     .object({
-      version: z.union([z.literal(0), z.literal(1)]),
+      version: z.union([z.literal(0), z.literal(1), z.literal(2)]),
       savedAt: int,
       state,
     })
     .parse(JSON.parse(raw));
   const s = data.state;
   const ids = [
+    ...s.sites.flatMap((b) => (b.batch?.parent ? [b.batch.parent] : [])),
     ...s.workers,
     ...s.units,
     ...s.queue,
@@ -116,6 +150,36 @@ export function decode(raw: string): Save {
   );
   const unique = (values: number[]) => new Set(values).size === values.length;
   if (
+    (!s.advanced && s.studies.length > 0) ||
+    (s.advanced &&
+      (s.best < villageRules.wave || !s.unlocked.includes("mash"))) ||
+    s.sites.some((b) => {
+      if (!special(b.kind)) return !!b.batch;
+      const p = b.batch;
+      if (!s.studies.includes(b.kind) || !p || (p.remaining && p.ready.length))
+        return true;
+      if (b.kind === "ranch")
+        return (
+          !!p.fry ||
+          (!!p.parent && p.parent.crop !== "mash") ||
+          (!p.parent && !!(p.remaining || p.ready.length)) ||
+          p.ready.length > b.level ||
+          p.ready.some((k) => k !== "boar")
+        );
+      if (p.parent) return true;
+      if (b.kind === "pond")
+        return (
+          p.fry > b.level + 1 ||
+          (!!p.remaining && !p.fry) ||
+          p.ready.length > b.level + 1 ||
+          p.ready.some((k) => k !== "turtle")
+        );
+      return (
+        !!p.fry ||
+        p.ready.length > 1 ||
+        p.ready.some((k) => k !== "fin" && k !== "koi")
+      );
+    }) ||
     !unique(ids) ||
     ids.some((id) => id >= s.nextId) ||
     !unique(tiles) ||
@@ -140,10 +204,13 @@ export function decode(raw: string): Save {
         (p.stage === "wet" && (!p.left || p.left > p.growth)),
     ) ||
     s.held.some((u) => u.home === undefined || !plots.includes(u.home)) ||
-    s.workers.some(
-      (w) =>
-        w.target !== null &&
-        (!s.plots[w.target] || s.plots[w.target].stage !== jobs[w.job].stage),
+    s.workers.some((w) =>
+      special(w.job)
+        ? !s.studies.includes(w.job) ||
+          (w.target !== null &&
+            s.sites[w.target - s.plots.length]?.kind !== w.job)
+        : w.target !== null &&
+          (!s.plots[w.target] || s.plots[w.target].stage !== jobs[w.job].stage),
     )
   )
     throw Error("不整合なセーブ");
@@ -154,5 +221,5 @@ export function decode(raw: string): Save {
     )
   )
     throw Error("無効な経路");
-  return { ...data, version: 1 };
+  return { ...data, version: 2 };
 }

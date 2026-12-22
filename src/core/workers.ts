@@ -1,11 +1,13 @@
+import { methods, special } from "../content/rules";
+import { shortage } from "./village";
 import { housing, jobs, roads, plots, farm, crops } from "../content/rules";
 import { space } from "./estate";
-import type { State, Tool } from "./game";
+import type { State, Job } from "./game";
 import Decimal from "break_eternity.js";
 
 export type Worker = {
   id: number;
-  job: Tool;
+  job: Job;
   tile: number;
   next: number;
   progress: number;
@@ -15,9 +17,9 @@ export type Worker = {
   cursor: number;
   blocked: string;
 };
-export function hireCost(s: State, job: Tool) {
+export function hireCost(s: State, job: Job) {
   return Math.ceil(
-    jobs[job].cost *
+    (special(job) ? methods[job].wage : jobs[job].cost) *
       housing.rate ** s.workers.filter((w) => w.job === job).length,
   );
 }
@@ -78,6 +80,37 @@ export function release(w: Worker) {
 }
 function reserve(s: State, w: Worker, free: boolean) {
   w.blocked = "";
+  if (special(w.job)) {
+    for (let j = 0; j < s.sites.length; j++) {
+      const i = (w.cursor + j) % s.sites.length,
+        b = s.sites[i],
+        target = i + s.plots.length;
+      if (
+        b.kind !== w.job ||
+        !b.batch ||
+        b.batch.paused ||
+        b.batch.remaining ||
+        s.workers.some((other) => other.target === target)
+      )
+        continue;
+      const error = shortage(s, b);
+      if (error) {
+        w.blocked = error;
+        continue;
+      }
+      const route = routeTo(w.tile, adjacent(b.tile, s.lots), s.blocked, s);
+      if (!route) {
+        w.blocked = "到達不能";
+        continue;
+      }
+      w.target = target;
+      w.route = route;
+      w.blocked = "";
+      w.cursor = i + 1;
+      return;
+    }
+    return;
+  }
   for (let j = 0; j < s.plots.length; j++) {
     const i = (w.cursor + j) % s.plots.length,
       p = s.plots[i];
@@ -113,7 +146,7 @@ function reserve(s: State, w: Worker, free: boolean) {
 export function work(
   s: State,
   free: boolean,
-  perform: (job: Tool, i: number) => string,
+  perform: (job: Job, i: number) => string,
 ) {
   for (const w of s.workers) {
     // Finish the current step even if manual input cancelled the job.
@@ -132,7 +165,9 @@ export function work(
     if (w.target === null) reserve(s, w, free);
     if (w.target === null) continue;
     if (
-      s.plots[w.target].stage !== jobs[w.job].stage ||
+      (special(w.job)
+        ? s.sites[w.target - s.plots.length]?.kind !== w.job
+        : s.plots[w.target].stage !== jobs[w.job].stage) ||
       w.route.some((n) => s.blocked.includes(n))
     ) {
       release(w);

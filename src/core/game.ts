@@ -1,4 +1,11 @@
 import {
+  growVillage,
+  village,
+  villageCommand,
+  type VillageAction,
+} from "./village";
+import { fighters, special, type Species, type Method } from "../content/rules";
+import {
   estate,
   bed,
   point,
@@ -28,10 +35,12 @@ import {
 } from "../content/rules";
 import { hireCost, release, work, type Worker } from "./workers";
 export type Tool = keyof typeof jobs;
+export type Job = Tool | Method;
 type Action =
+  | VillageAction
   | { type: "away"; wave: number }
   | Management
-  | { type: "hire"; job: Tool }
+  | { type: "hire"; job: Job }
   | { type: "fire"; id: number }
   | { type: "research"; crop: Crop }
   | { type: "plan"; all?: boolean; crop: Crop; from: number; to: number }
@@ -40,7 +49,7 @@ type Action =
   | { type: "repeat" };
 export type Unit = {
   home?: number;
-  crop: Crop;
+  crop: Species;
   id: number;
   x: number;
   y: number;
@@ -48,31 +57,33 @@ export type Unit = {
   cool: number;
   hit: number;
 };
-export type State = ReturnType<typeof estate> & {
-  awayWave: number;
-  lastCleared: number;
-  money: string;
-  workers: Worker[];
-  blocked: number[];
-  unlocked: Crop[];
-  plots: ReturnType<typeof bed>[];
-  units: Unit[];
-  queue: Unit[];
-  enemies: Unit[];
-  nextId: number;
-  wave: number;
-  best: number;
-  gateHP: number;
-  result: "idle" | "fight" | "won" | "lost";
-  repeat: boolean;
-  clock: number;
-  notice: string;
-  noticeUntil: number;
-  restart: number;
-};
+export type State = ReturnType<typeof village> &
+  ReturnType<typeof estate> & {
+    awayWave: number;
+    lastCleared: number;
+    money: string;
+    workers: Worker[];
+    blocked: number[];
+    unlocked: Crop[];
+    plots: ReturnType<typeof bed>[];
+    units: Unit[];
+    queue: Unit[];
+    enemies: Unit[];
+    nextId: number;
+    wave: number;
+    best: number;
+    gateHP: number;
+    result: "idle" | "fight" | "won" | "lost";
+    repeat: boolean;
+    clock: number;
+    notice: string;
+    noticeUntil: number;
+    restart: number;
+  };
 export function initial(): State {
   return {
     ...estate(),
+    ...village(),
     awayWave: -1,
     lastCleared: 0,
     money: String(farm.gold),
@@ -125,6 +136,29 @@ function begin(s: State, w: number) {
   );
 }
 export function command(s: State, a: Action, farmOnly = false): string {
+  if (
+    a.type === "advance" ||
+    a.type === "study" ||
+    a.type === "craft" ||
+    a.type === "tend" ||
+    a.type === "pauseSite" ||
+    a.type === "retire"
+  ) {
+    const count = s.units.length;
+    const error = villageCommand(s, a);
+    if (!error && "tile" in a) {
+      const target =
+        s.plots.length + s.sites.findIndex((b) => b.tile === a.tile);
+      for (const w of s.workers) if (w.target === target) release(w);
+      if (
+        !farmOnly &&
+        s.units.length > count &&
+        (s.result === "idle" || s.result === "lost")
+      )
+        begin(s, s.wave);
+    }
+    return error;
+  }
   if (a.type === "away") {
     if (!Number.isInteger(a.wave) || a.wave < -1 || a.wave > s.best)
       return "攻略済みのWaveを選択してください";
@@ -132,7 +166,10 @@ export function command(s: State, a: Action, farmOnly = false): string {
     return "";
   }
   if (a.type === "hire") {
-    if (!Object.hasOwn(jobs, a.job)) return "職種が無効です";
+    if (
+      special(a.job) ? !s.studies.includes(a.job) : !Object.hasOwn(jobs, a.job)
+    )
+      return "職種が無効です";
     if (s.workers.length >= beds(s)) return "住宅が満員です";
     const price = hireCost(s, a.job);
     if (new Decimal(s.money).lt(price)) return "雇用資金が不足しています";
@@ -280,10 +317,19 @@ function nearest(from: Unit, targets: Unit[]) {
 export function tick(s: State, farmOnly = false) {
   s.clock++;
   transport(s);
+  growVillage(s);
   for (const p of s.plots)
     if (p.stage === "wet" && --p.left === 0) p.stage = "ready";
   if (s.workers.length)
-    work(s, rescue(s), (type, index) => command(s, { type, index }, farmOnly));
+    work(s, rescue(s), (type, index) =>
+      special(type)
+        ? command(
+            s,
+            { type: "tend", tile: s.sites[index - s.plots.length].tile },
+            farmOnly,
+          )
+        : command(s, { type, index }, farmOnly),
+    );
   if (farmOnly) return;
   if (
     s.restart > 0 &&
@@ -297,9 +343,11 @@ export function tick(s: State, farmOnly = false) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
   }
-  const tanks = s.units.filter((u) => u.crop === "mash" && u.x >= gate.x);
+  const tanks = s.units.filter(
+    (u) => fighters[u.crop].role === "タンク" && u.x >= gate.x,
+  );
   for (const u of s.units) {
-    const stats = crops[u.crop];
+    const stats = fighters[u.crop];
     if (u.x < gate.x || s.result !== "fight") {
       walk(u, gate.x, gate.y, stats.speed);
       continue;
@@ -308,9 +356,9 @@ export function tick(s: State, farmOnly = false) {
     if (!e) continue;
     const front = Math.max(gate.x, ...tanks.map((t) => t.x));
     const limit =
-      u.crop === "mash" || !tanks.length
+      fighters[u.crop].role === "タンク" || !tanks.length
         ? Infinity
-        : front - (u.crop === "thorn" ? 2 : 0.15);
+        : front - (stats.range > 1 ? 2 : 0.15);
     if (Math.abs(e.x - u.x) > stats.range)
       walk(u, Math.max(gate.x, Math.min(e.x, limit)), gate.y, stats.speed);
     else if (!u.cool) {

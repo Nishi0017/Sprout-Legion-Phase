@@ -1,9 +1,17 @@
 import { beds } from "../core/estate";
 import { useState } from "react";
-import { jobs, crops, housing, type Crop } from "../content/rules";
+import {
+  methods,
+  special,
+  jobs,
+  crops,
+  housing,
+  type Crop,
+} from "../content/rules";
 import { hireCost } from "../core/workers";
-import type { State, Tool, command } from "../core/game";
+import type { State, Job, command } from "../core/game";
 
+const title = (job: Job) => (special(job) ? methods[job].job : jobs[job].name);
 type Props = { s: State; send: (a: Parameters<typeof command>[1]) => void };
 export function Staff({ s, send }: Props) {
   return (
@@ -15,15 +23,15 @@ export function Staff({ s, send }: Props) {
         各係を1人ずつ雇い、自動周回を ON
         にすると、栽培から戦闘まで繰り返します。
       </p>
-      {(Object.keys(jobs) as Tool[]).map((job) => (
+      {([...Object.keys(jobs), ...s.studies] as Job[]).map((job) => (
         <div className="row" key={job}>
           <span>
-            {jobs[job].name}{" "}
+            {title(job)}{" "}
             <small>× {s.workers.filter((w) => w.job === job).length}</small>
           </span>
           <button
             disabled={s.workers.length >= beds(s)}
-            aria-label={jobs[job].name + "を雇用"}
+            aria-label={title(job) + "を雇用"}
             onClick={() => send({ type: "hire", job })}
           >
             雇用 {hireCost(s, job)} G
@@ -39,19 +47,23 @@ export function Staff({ s, send }: Props) {
       {s.workers.map((w) => (
         <div className="row" key={w.id}>
           <span>
-            {jobs[w.job].name}
+            {title(w.job)}
             <br />
             <small>
               {w.blocked ||
                 (w.target === null
                   ? "待機中"
-                  : "畑 " +
-                    (w.target + 1) +
-                    (w.work ? " で作業中" : " へ移動中"))}
+                  : special(w.job)
+                    ? w.work
+                      ? "作業中"
+                      : "移動中"
+                    : "畑 " +
+                      (w.target + 1) +
+                      (w.work ? " で作業中" : " へ移動中"))}
             </small>
           </span>
           <button
-            aria-label={jobs[w.job].name + "を解雇"}
+            aria-label={title(w.job) + "を解雇"}
             onClick={() => send({ type: "fire", id: w.id })}
           >
             解雇

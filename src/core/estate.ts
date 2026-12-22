@@ -1,3 +1,5 @@
+import { batch, type Batch } from "./village";
+import { special } from "../content/rules";
 import Decimal from "break_eternity.js";
 import {
   buildings,
@@ -12,7 +14,12 @@ import {
 } from "../content/rules";
 import type { State, Unit } from "./game";
 import { adjacent, release, routeTo, duration } from "./workers";
-export type Structure = { tile: number; kind: Building; level: number };
+export type Structure = {
+  batch?: Batch;
+  tile: number;
+  kind: Building;
+  level: number;
+};
 export type Management =
   | { type: "build"; tile: number; kind: Building }
   | { type: "move"; tile: number; to: number }
@@ -37,7 +44,7 @@ export function estate() {
     army: 0,
     stock: 0,
     loot: 0,
-    souls: { slime: 0, mash: 0, thorn: 0 },
+    souls: { boar: 0, turtle: 0, fin: 0, koi: 0, slime: 0, mash: 0, thorn: 0 },
     cart: { tile: rule.exit, load: 0, progress: 0, next: rule.exit },
     held: [] as Unit[],
   };
@@ -172,8 +179,15 @@ export function manage(s: State, a: Management): string {
     if (a.type === "build") {
       if (!vacant(a.tile) || !Object.hasOwn(buildings, a.kind))
         return "ここには建設できません";
+      if (special(a.kind) && !s.studies.includes(a.kind))
+        return "施設研究が必要です";
       cost = buildings[a.kind].cost;
-      next.sites.push({ kind: a.kind, tile: a.tile, level: 1 });
+      next.sites.push({
+        kind: a.kind,
+        tile: a.tile,
+        level: 1,
+        ...(special(a.kind) ? { batch: batch() } : {}),
+      });
       if (a.kind === "bed") next.plots.push(bed(a.tile));
     } else {
       if (!site) return "施設を選択してください";
@@ -198,6 +212,14 @@ export function manage(s: State, a: Management): string {
           (p.stage !== "empty" || next.held.some((u) => u.home === p.tile))
         )
           return "収穫と取り置き解除が必要です";
+        if (
+          site.batch &&
+          (site.batch.parent ||
+            site.batch.remaining ||
+            site.batch.ready.length ||
+            site.batch.fry)
+        )
+          return "育成・出撃・親の返却を終えてください";
         next.plots = next.plots.filter((q) => q !== p);
         next.sites = next.sites.filter((b) => b !== site);
       }

@@ -312,3 +312,67 @@ test("保存失敗を表示し、空き容量復旧後に進行を維持する",
   await page.reload();
   await expect(page.locator("strong")).toHaveText("10 G");
 });
+
+test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで担当", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap({ timeout: 6000 });
+  await tap("経営");
+  await tap("里");
+  await expect(
+    page.getByRole("button", { name: "生き物の里に進む" }),
+  ).toBeDisabled();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const k = "sprout-legion.save",
+      data = JSON.parse(localStorage.getItem(k)!);
+    Object.assign(data.state, {
+      money: "1500",
+      best: 3,
+      stock: 10,
+      unlocked: ["slime", "mash"],
+    });
+    localStorage.setItem(k, JSON.stringify(data));
+  });
+  await page.reload();
+  await tap("経営");
+  await tap("里");
+  await tap("生き物の里に進む");
+  for (const name of ["牧場研究 80 G", "池研究 90 G", "釣り場研究 100 G"])
+    await tap(name);
+  await tap("釣具 0 ＋3");
+  await tap("建設");
+  for (const [i, name] of [
+    "牧場 160 G",
+    "池 140 G",
+    "釣り場 120 G",
+  ].entries()) {
+    await tap("マス " + (i + 17));
+    await tap(name);
+  }
+  await tap("閉じる");
+  await tap("雇用 0/3");
+  await tap("釣り人を雇用");
+  await tap("閉じる");
+  await expect(page.locator("header")).toContainText("軍団 1/12", {
+    timeout: 22000,
+  });
+  await page.reload();
+  await tap("経営");
+  await tap("里");
+  await expect(page.getByRole("dialog")).toContainText("釣り人 1人");
+  await page.screenshot({ path: test.info().outputPath("village.png") });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(errors).toEqual([]);
+  await page.close();
+});

@@ -481,3 +481,35 @@ footer section:nth-child(2) button:last-child {
     font-size: 12px;
   }
 }
+.method {
+  padding: 0 0 14px;
+  border-bottom: 1px solid #466174;
+}
+.method p {
+  margin: 6px 0 12px;
+}
+.facility {
+  margin: 12px 0;
+  background: #172e3d;
+  padding: 9px;
+  border-radius: 8px;
+}
+.facility .row {
+  margin-top: 6px;
+}
+.facility button {
+  font-size: 13px;
+  padding: 0 8px;
+}
+.land .ranch {
+  background: #87733b;
+}
+.land .pond {
+  background: #157e88;
+}
+.land .pier {
+  background: #465997;
+}
+.panel > h2 + .row button {
+  padding: 0 10px;
+}

@@ -1,5 +1,6 @@
+import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
-import { gate, crops, waves, stepMs } from "../content/rules";
+import { gate, fighters, waves, stepMs } from "../content/rules";
 import { tick, type State, type Unit } from "../core/game";
 import { point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
@@ -157,6 +158,26 @@ export class MapScene extends Phaser.Scene {
       if (p.stage === "ready")
         image("tile" + i, p.crop, x, y + Math.sin(time / 180));
     });
+    for (const b of s.sites) {
+      const p = b.batch;
+      if (!p) continue;
+      const [x, y] = coordinates(b.tile).map(pixel);
+      if (p.ready.length)
+        image(
+          "catch" + b.tile,
+          p.ready[0],
+          x,
+          y - 5 + Math.sin(time / 175) * 2,
+        );
+      if (p.remaining)
+        bar(
+          x,
+          y - 12,
+          1 -
+            p.remaining / Math.ceil(methods[b.kind as Method].ticks / b.level),
+          0x8affd8,
+        );
+    }
     for (const w of s.workers) {
       const t = w.progress
         ? (w.progress - 1 + this.timer / stepMs) / duration(w.next, s)
@@ -175,10 +196,16 @@ export class MapScene extends Phaser.Scene {
         y + bob * (w.work ? 4 : w.progress ? 2 : 1),
       );
       if (w.target !== null) {
-        const [tx, ty] = plots[w.target];
-        const color = { plant: 0xffed88, water: 0x5ee6ff, harvest: 0xff8966 }[
-          w.job
-        ];
+        const [tx, ty] =
+          plots[w.target] ?? coordinates(s.sites[w.target - plots.length].tile);
+        const color = {
+          ranch: 0xffafaf,
+          pond: 0x54dddd,
+          pier: 0xfdf4bc,
+          plant: 0xffed88,
+          water: 0x5ee6ff,
+          harvest: 0xff8966,
+        }[w.job];
         g.lineStyle(2, color).strokeRect(tx * 32 + 2, ty * 32 + 2, 28, 28);
         if (w.work)
           g.fillStyle(color).fillCircle((pixel(tx) + x) / 2, y + bob * 4, 3);
@@ -218,10 +245,10 @@ export class MapScene extends Phaser.Scene {
       bar(
         x,
         y - 19,
-        u.hp / (ally ? crops[u.crop].hp : waves[s.wave - 1].hp),
+        u.hp / (ally ? fighters[u.crop].hp : waves[s.wave - 1].hp),
         ally ? 0x97ec65 : 0xff7669,
       );
-      if (ally && u.crop === "thorn" && u.cool > crops.thorn.interval - 3) {
+      if (ally && u.crop === "thorn" && u.cool > fighters.thorn.interval - 3) {
         const target = s.enemies.find((e) => e.hit);
         if (target)
           g.lineStyle(2, 0xfffa8c).lineBetween(

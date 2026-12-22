@@ -79,7 +79,88 @@ export const obstacles = [
   ...plots.map(([x, y]) => x + 8 * y),
 ];
 
+export const methods = {
+  ranch: {
+    name: "牧場",
+    cost: 160,
+    research: 80,
+    job: "牧畜員",
+    wage: 65,
+    ticks: 120,
+  },
+  pond: {
+    name: "池",
+    cost: 140,
+    research: 90,
+    job: "養殖員",
+    wage: 70,
+    ticks: 180,
+  },
+  pier: {
+    name: "釣り場",
+    cost: 120,
+    research: 100,
+    job: "釣り人",
+    wage: 75,
+    ticks: 90,
+  },
+} as const;
+export type Method = keyof typeof methods;
+export function special(k: string): k is Method {
+  return Object.hasOwn(methods, k);
+}
+export const specialists = Object.keys(methods) as Method[];
+export const villageRules = {
+  wave: 3,
+  feed: 4,
+  gear: 3,
+  limit: 60,
+  fryCost: 2,
+  rare: 12,
+  seed: 71321,
+};
+export const creatures = {
+  boar: {
+    name: "岩イノシシ",
+    hp: 42,
+    damage: 7,
+    interval: 14,
+    range: 1,
+    speed: 0.31,
+    role: "近接",
+  },
+  turtle: {
+    name: "泡ウミガメ",
+    hp: 48,
+    damage: 3,
+    interval: 16,
+    range: 1,
+    speed: 0.19,
+    role: "タンク",
+  },
+  fin: {
+    name: "飛び魚",
+    hp: 11,
+    damage: 5,
+    interval: 10,
+    range: 3,
+    speed: 0.32,
+    role: "遠距離",
+  },
+  koi: {
+    name: "紅蓮鯉",
+    hp: 22,
+    damage: 12,
+    interval: 12,
+    range: 5,
+    speed: 0.28,
+    role: "遠距離",
+  },
+};
+export const fighters = { ...crops, ...creatures };
+export type Species = keyof typeof fighters;
 export const buildings = {
+  ...methods,
   bed: { name: "畑", cost: 60 },
   road: { name: "道路", cost: 10 },
   house: { name: "住宅", cost: 160 },
@@ -114,7 +195,15 @@ export const elements = [
   "草",
   "火",
 ];
-export const affinity = { slime: "無", mash: "草", thorn: "草" };
+export const affinity = {
+  boar: "無",
+  turtle: "水",
+  fin: "水",
+  koi: "火",
+  slime: "無",
+  mash: "草",
+  thorn: "草",
+};
 export function multiplier(a: string, b: string) {
   const beats = ["火草", "草水", "水火"];
   return beats.includes(a + b) ? 1.5 : beats.includes(b + a) ? 0.75 : 1;

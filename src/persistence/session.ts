@@ -42,7 +42,7 @@ export class Session {
   }
   snapshot(): Save {
     return {
-      version: 1,
+      version: 2,
       state: this.game,
       savedAt: Math.max(Date.now(), this.savedAt),
     };
@@ -171,6 +171,6 @@ export class Session {
   }
   reset() {
     if (confirm("現在の記録を初期化して最初から始めますか？"))
-      this.replace({ version: 1, state: initial(), savedAt: Date.now() });
+      this.replace({ version: 2, state: initial(), savedAt: Date.now() });
   }
 }
