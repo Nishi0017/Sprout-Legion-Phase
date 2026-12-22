@@ -426,3 +426,99 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
   await expect(page.locator("header")).toContainText("軍団 1/12");
   await page.close();
 });
+
+for (const mobile of [false, true]) {
+  test(
+    (mobile ? "スマホ" : "PC") + "でガイドに沿って再開・追跡・初勝利・雇用",
+    async ({ browser }) => {
+      const page = await browser.newPage({
+        hasTouch: mobile,
+        viewport: mobile
+          ? { width: 390, height: 844 }
+          : { width: 1280, height: 820 },
+      });
+      await page.goto("/");
+      const click = async (name: string) => {
+        const el = page.getByRole("button", { name, exact: true });
+        if (mobile) await el.tap();
+        else await el.click();
+      };
+      const canvas = page.locator("canvas"),
+        status = page.getByRole("status");
+      const plot = async () => {
+        await expect(canvas).toBeVisible();
+        const box = (await canvas.boundingBox())!,
+          z = box.height / 256;
+        const x = box.x + (mobile ? box.width / 2 - 16 * z : 112 * z),
+          y = box.y + 112 * z;
+        if (mobile) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+      };
+      await expect(status).toContainText("種まき");
+      await expect(page.locator("button.suggest")).toHaveText("種まき");
+      await expect(canvas).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("intro.png") });
+      await plot();
+      await expect(status).toContainText("水やり");
+      await page.reload();
+      await expect(page.locator("button.suggest")).toHaveText("水やり");
+      await click("水やり");
+      await plot();
+      await expect(status).toContainText("成長中");
+      await expect(page.locator("button.suggest")).toHaveText("収穫", {
+        timeout: 12000,
+      });
+      await click("収穫");
+      await plot();
+      await expect(status).toContainText("初出撃");
+      await expect(status).toContainText("自動戦闘", { timeout: 7000 });
+      await page.screenshot({ path: test.info().outputPath("follow.png") });
+      if (mobile) {
+        await click("農場");
+        await expect(status).toContainText("「戦場」");
+        await click("戦場");
+      }
+      await expect(status).toContainText("初勝利", { timeout: 23000 });
+      await click("雇用 0/3");
+      await expect(page.locator(".panel button.suggest")).toHaveAccessibleName(
+        "種まき係を雇用",
+      );
+      await click("種まき係を雇用");
+      await expect(page.getByRole("dialog")).toContainText("雇用達成");
+      await click("閉じる");
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "雇用 1/3" }),
+      ).toBeVisible();
+      await expect(page.locator(".skip")).toHaveCount(0);
+      await page.close();
+    },
+  );
+  test(
+    (mobile ? "スマホ" : "PC") + "でスキップを保存し操作を制限しない",
+    async ({ browser }) => {
+      const page = await browser.newPage({
+        hasTouch: mobile,
+        viewport: mobile
+          ? { width: 360, height: 740 }
+          : { width: 1280, height: 820 },
+      });
+      await page.goto("/");
+      const skip = page.getByRole("button", {
+        name: "チュートリアルをスキップ",
+      });
+      await expect(page.locator("canvas")).toBeVisible();
+      if (mobile) await skip.tap();
+      else await skip.click();
+      await page.reload();
+      await expect(page.locator("canvas")).toBeVisible();
+      await expect(skip).toHaveCount(0);
+      await expect(page.locator(".suggest")).toHaveCount(0);
+      await page.getByRole("button", { name: "経営" }).click();
+      await expect(
+        page.getByRole("button", { name: "里", exact: true }),
+      ).toBeEnabled();
+      await page.close();
+    },
+  );
+}

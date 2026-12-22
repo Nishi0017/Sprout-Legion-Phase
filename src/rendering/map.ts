@@ -1,3 +1,4 @@
+import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
 import { gate, fighters, waves, stepMs } from "../content/rules";
@@ -16,6 +17,7 @@ export class MapScene extends Phaser.Scene {
     private state: State,
     private tap: (i: number) => void,
     private refresh: () => void,
+    private cancelFollow: () => void,
     private playing: () => boolean,
   ) {
     super("map");
@@ -25,11 +27,12 @@ export class MapScene extends Phaser.Scene {
     this.add.image(0, 0, "ground").setOrigin(0);
     this.bars = this.add.graphics().setDepth(5);
     this.cameras.main.setBounds(0, 0, 768, 768);
-    this.focusMap(false);
-    this.scale.on("resize", () => this.focusMap(false));
+    this.focusMap(false, false);
+    this.scale.on("resize", () => this.focusMap(false, false));
     this.inputHandlers();
   }
-  focusMap(battle: boolean) {
+  focusMap(battle: boolean, manual = true) {
+    if (manual) this.cancelFollow();
     const c = this.cameras.main;
     const full = Math.min(c.width / 512, c.height / 256);
     c.setZoom(
@@ -43,6 +46,7 @@ export class MapScene extends Phaser.Scene {
     c.centerOn(battle ? pixel(12) : c.width < 700 ? 128 : 256, 128);
   }
   zoomBy(factor: number) {
+    this.cancelFollow();
     const c = this.cameras.main;
     c.setZoom(
       Phaser.Math.Clamp(
@@ -74,6 +78,7 @@ export class MapScene extends Phaser.Scene {
       const p = point(e);
       if (!moved && p.distance(start) < 8) return;
       moved = true;
+      this.cancelFollow();
       const other = [...fingers.values()].find((q) => q !== prev);
       if (other)
         this.zoomBy(
@@ -128,6 +133,19 @@ export class MapScene extends Phaser.Scene {
       artwork(this, s);
       this.revision = s.revision;
     }
+    const leader = s.units[0];
+    if (s.tutorial === "follow" && leader && s.result === "fight") {
+      const c = this.cameras.main;
+      // Allow a short pause at the beds for consecutive harvests.
+      if (leader.x >= 5.5) {
+        const blend = 1 - Math.exp(-delta / 175);
+        const x = pixel(leader.x) + Math.min(48, c.width / c.zoom / 5);
+        c.centerOn(
+          Phaser.Math.Linear(c.midPoint.x, x, blend),
+          Phaser.Math.Linear(c.midPoint.y, pixel(leader.y), blend),
+        );
+      }
+    }
     const plots = s.plots.map((b) => coordinates(b.tile));
     const used = new Set<string>();
     const image = (key: string, texture: string, x: number, y: number) => {
@@ -144,9 +162,14 @@ export class MapScene extends Phaser.Scene {
       g.fillStyle(0x292342).fillRect(x - 13, y, 26, 4);
       g.fillStyle(color).fillRect(x - 12, y + 1, Math.ceil(24 * ratio), 2);
     };
+    const stage = guidance(s)?.stage;
     s.plots.forEach((p, i) => {
       const x = pixel(plots[i][0]),
         y = pixel(plots[i][1]);
+      if (stage === p.stage) {
+        g.lineStyle(3, 0x54391c).strokeRect(x - 14, y - 14, 28, 28);
+        g.lineStyle(2, 0xffe351).strokeRect(x - 14, y - 14, 28, 28);
+      }
       if (p.stage === "seed") {
         g.fillStyle(0x493041).fillRect(x - 5, y - 4, 10, 9);
         g.fillStyle(0xffe891).fillRect(x - 3, y - 3, 6, 6);

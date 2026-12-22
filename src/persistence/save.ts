@@ -1,3 +1,4 @@
+import { modes } from "../core/tutorial";
 import { lab } from "../core/life";
 import { labRules, products, recipes } from "../content/life";
 import {
@@ -36,6 +37,7 @@ const unit = z.object({
 });
 const moving = { tile: int, next: int, progress: int };
 const state = z.object({
+  tutorial: z.enum(modes).default("skip"),
   money: z
     .string()
     .regex(/^\d+$/)

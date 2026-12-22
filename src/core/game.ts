@@ -1,3 +1,4 @@
+import type { Tutorial } from "./tutorial";
 import { advanceLab, operate, type LabAction } from "./life";
 import { labRules } from "../content/life";
 import {
@@ -39,6 +40,8 @@ import { hireCost, release, work, type Worker } from "./workers";
 export type Tool = keyof typeof jobs;
 export type Job = Tool | Method;
 type Action =
+  | { type: "skipGuide" }
+  | { type: "stopFollow" }
   | LabAction
   | VillageAction
   | { type: "away"; wave: number }
@@ -62,6 +65,7 @@ export type Unit = {
 };
 export type State = ReturnType<typeof village> &
   ReturnType<typeof estate> & {
+    tutorial: Tutorial;
     awayWave: number;
     lastCleared: number;
     money: string;
@@ -87,6 +91,7 @@ export function initial(): State {
   return {
     ...estate(),
     ...village(),
+    tutorial: "intro",
     awayWave: -1,
     lastCleared: 0,
     money: String(farm.gold),
@@ -139,6 +144,14 @@ function begin(s: State, w: number) {
   );
 }
 export function command(s: State, a: Action, farmOnly = false): string {
+  if (a.type === "skipGuide") {
+    s.tutorial = "skip";
+    return "";
+  }
+  if (a.type === "stopFollow") {
+    if (s.tutorial === "follow") s.tutorial = "manual";
+    return "";
+  }
   if (a.type === "lab") {
     const error = operate(s, a.task);
     if (
@@ -188,6 +201,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
     const price = hireCost(s, a.job);
     if (new Decimal(s.money).lt(price)) return "雇用資金が不足しています";
     s.money = new Decimal(s.money).sub(price).toString();
+    if (s.best && s.tutorial !== "skip") s.tutorial = "done";
     s.workers.push({
       job: a.job,
       id: s.nextId++,
@@ -295,7 +309,10 @@ export function command(s: State, a: Action, farmOnly = false): string {
       home: p.tile,
     };
     if (wants(s, a.index)) s.held.push(u);
-    else dispatch(s, u);
+    else {
+      dispatch(s, u);
+      if (!s.best && s.tutorial === "intro" && !farmOnly) s.tutorial = "follow";
+    }
     p.stage = "empty";
     if (
       !farmOnly &&
@@ -448,8 +465,11 @@ export function tick(s: State, farmOnly = false) {
     s.units.push(s.queue.shift()!);
   if (!s.gateHP) {
     s.enemies = [];
+    if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "lost";
   } else if (!s.enemies.length) {
+    if (s.tutorial !== "skip" && s.workers.length) s.tutorial = "done";
+    else if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "won";
     s.lastCleared = s.wave;
     if (s.wave > s.best) {

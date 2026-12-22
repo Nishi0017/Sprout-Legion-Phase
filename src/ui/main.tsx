@@ -1,3 +1,4 @@
+import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
 import { active, beds } from "../core/estate";
 import { full } from "../core/game";
@@ -24,6 +25,8 @@ function hint() {
   if (s.result !== "fight" && full(s, s.wave))
     return "素材枠不足　経営 → 在庫で売却してください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1 に再挑戦";
+  const step = guidance(s);
+  if (step) return step.text;
   if (s.clock < s.noticeUntil) return s.notice;
   const blocked = s.workers.find((w) => w.blocked);
   if (blocked) return blocked.blocked;
@@ -44,7 +47,7 @@ function hint() {
   if (s.plots.some((p) => p.stage === "wet"))
     return "成長中 … ゲージが満ちたら収穫";
   if (s.result === "fight") return "自動戦闘中　畑で次の仲間を育てよう";
-  return "黄色い枠の畑をタップして、種をまこう！";
+  return "空いた畑で種まき。栽培設定で作物を変更できます";
 }
 const snapshot = () =>
   JSON.stringify([
@@ -88,6 +91,8 @@ const snapshot = () =>
     s.workers.map((w) => [w.id, w.job, w.target, !!w.work, w.blocked]),
     s.unlocked,
     s.plots.map((p) => p.plan),
+    s.tutorial,
+    guidance(s)?.target,
     hint(),
     tool,
     s.units.filter((u) => u.x < gate.x).length,
@@ -97,7 +102,8 @@ function send(action: Parameters<typeof command>[1]) {
   if (session.status !== "playing") return;
   message = command(s, action);
   if (!message) {
-    chime(action.type === "harvest" ? 880 : 440);
+    if (action.type !== "skipGuide" && action.type !== "stopFollow")
+      chime(action.type === "harvest" ? 880 : 440);
     session.save();
   }
   until = message ? s.clock + 24 : 0;
@@ -107,12 +113,18 @@ const scene = new MapScene(
   s,
   (index) => send({ type: tool, index }),
   () => update(),
+  () => {
+    if (s.tutorial === "follow") send({ type: "stopFollow" });
+  },
   () => session.status === "playing" && !document.hidden,
 );
 function App() {
   const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
     null,
   );
+  const guide = guidance(s);
+  const mark = (target: string) =>
+    guide?.target === target ? "suggest" : undefined;
   const plan = s.plots[0].plan;
   const same = s.plots.every((p) => p.plan === plan);
   const [, set] = useState(snapshot);
@@ -170,7 +182,12 @@ function App() {
         <div id="world" />
         <nav>
           <button onClick={() => scene.focusMap(false)}>農場</button>
-          <button onClick={() => scene.focusMap(true)}>戦場</button>
+          <button
+            className={mark("battle")}
+            onClick={() => scene.focusMap(true)}
+          >
+            戦場
+          </button>
           <button aria-label="縮小" onClick={() => scene.zoomBy(0.8)}>
             −
           </button>
@@ -179,11 +196,13 @@ function App() {
           </button>
         </nav>
         <div className="management">
-          <button onClick={() => open("staff")}>
+          <button className={mark("staff")} onClick={() => open("staff")}>
             雇用 {s.workers.length}/{beds(s)}
           </button>
           <button onClick={() => open("plan")}>栽培設定</button>
-          <button onClick={() => open("economy")}>経営</button>
+          <button className={mark("economy")} onClick={() => open("economy")}>
+            経営
+          </button>
           <button onClick={() => open("save")}>保存・案内</button>
         </div>
       </article>
@@ -198,7 +217,18 @@ function App() {
           {session.report}　×
         </button>
       )}
-      <aside role="status">{hint()}</aside>
+      <aside>
+        <span role="status">{hint()}</span>
+        {guide && (
+          <button
+            className="skip"
+            aria-label="チュートリアルをスキップ"
+            onClick={() => send({ type: "skipGuide" })}
+          >
+            スキップ
+          </button>
+        )}
+      </aside>
       <footer>
         <section>
           <h2>
@@ -218,6 +248,7 @@ function App() {
           {(Object.keys(tools) as Tool[]).map((t) => (
             <button
               key={t}
+              className={mark(t)}
               aria-pressed={tool === t}
               onClick={() => {
                 tool = t;
@@ -238,8 +269,8 @@ function App() {
             }
             　
             <small>
-              {s.wave === 10 ? "ボス " : ""}
-              {elements[s.wave - 1]}　門 {s.gateHP}/{gate.hp}　移動{" "}
+              {s.wave === 10 ? "ボス " : ""}・ {elements[s.wave - 1]}属性　門{" "}
+              {s.gateHP}/{gate.hp}　移動{" "}
               {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
               {s.enemies.length}
             </small>
@@ -248,6 +279,7 @@ function App() {
             {waves.map((_, i) => (
               <button
                 key={i}
+                className={i === 0 ? mark("wave") : undefined}
                 aria-label={"Wave " + (i + 1)}
                 disabled={s.result === "fight" || i > s.best}
                 onClick={() => send({ type: "wave", wave: i + 1 })}
@@ -269,26 +301,28 @@ function App() {
       {panel && (
         <div className="shade" onClick={() => open(null)}>
           <div
-            className="panel"
+            className="panel split"
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
           >
-            <button className="close" onClick={() => open(null)}>
-              閉じる
-            </button>
-            {panel === "save" ? (
-              <SavePanel
-                session={session}
-                select={(wave) => send({ type: "away", wave })}
-              />
-            ) : panel === "economy" ? (
-              <Economy s={s} send={send} />
-            ) : panel === "staff" ? (
-              <Staff s={s} send={send} />
-            ) : (
-              <Plans s={s} send={send} />
-            )}
+            <div className="panelContent">
+              <button className="close" onClick={() => open(null)}>
+                閉じる
+              </button>
+              {panel === "save" ? (
+                <SavePanel
+                  session={session}
+                  select={(wave) => send({ type: "away", wave })}
+                />
+              ) : panel === "economy" ? (
+                <Economy s={s} send={send} />
+              ) : panel === "staff" ? (
+                <Staff s={s} send={send} />
+              ) : (
+                <Plans s={s} send={send} />
+              )}
+            </div>
             <div role="alert">{s.clock < until ? message : ""}</div>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { guidance } from "../core/tutorial";
 import { beds } from "../core/estate";
 import { useState } from "react";
 import {
@@ -19,6 +20,17 @@ export function Staff({ s, send }: Props) {
       <h2>
         住宅　{s.workers.length} / {beds(s)} 人
       </h2>
+      {guidance(s)?.target === "staff" && (
+        <p className="lesson">
+          種まき係に畑を任せよう。水やりと収穫は引き続き自分でできます。
+        </p>
+      )}
+      {s.tutorial === "done" && s.workers.length === 1 && (
+        <p className="lesson">
+          初勝利・雇用達成！
+          次は「栽培設定」で作物を研究し、「経営」で農場を広げよう。
+        </p>
+      )}
       <p>
         各係を1人ずつ雇い、自動周回を ON
         にすると、栽培から戦闘まで繰り返します。
@@ -31,6 +43,11 @@ export function Staff({ s, send }: Props) {
           </span>
           <button
             disabled={s.workers.length >= beds(s)}
+            className={
+              job === "plant" && guidance(s)?.target === "staff"
+                ? "suggest"
+                : undefined
+            }
             aria-label={title(job) + "を雇用"}
             onClick={() => send({ type: "hire", job })}
           >

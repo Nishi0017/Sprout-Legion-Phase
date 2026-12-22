@@ -768,3 +768,32 @@ it("製造完了時に待機列が満員なら保持し、空きができた時�
   expect(after.queue.length).toBe(farm.queue);
   expect(after.stock).toBe(14);
 });
+
+import { guidance } from "../src/core/tutorial";
+it("旧v3はガイドなしで復元し、ガイド中も機能を制限しない", () => {
+  const s = initial();
+  const old = JSON.parse(encode(s, 0));
+  delete old.state.tutorial;
+  expect(guidance(decode(JSON.stringify(old)).state)).toBeNull();
+  expect(guidance(s)?.target).toBe("plant");
+  expect(command(s, { type: "hire", job: "water" })).toBe("");
+  expect(command(s, { type: "skipGuide" })).toBe("");
+  expect(guidance(decode(encode(s, 0)).state)).toBeNull();
+});
+
+it("初出撃の進行と追跡解除を保存し、報酬も雇用費も従来通り", () => {
+  let s = initial();
+  grow(s);
+  harvest(s);
+  s = decode(encode(s, 0)).state;
+  expect(guidance(s)?.target).toBe("follow");
+  command(s, { type: "stopFollow" });
+  s = decode(encode(s, 0)).state;
+  expect(s.tutorial).toBe("manual");
+  run(s, 240);
+  expect(s.money).toBe("74");
+  expect(guidance(s)?.target).toBe("staff");
+  expect(command(s, { type: "hire", job: "plant" })).toBe("");
+  expect(s.money).toBe("34");
+  expect(guidance(s)).toBeNull();
+});
