@@ -1,10 +1,12 @@
 import Phaser from "phaser";
-import { gate, plots, crops, waves, stepMs } from "../content/rules";
+import { gate, crops, waves, stepMs } from "../content/rules";
 import { tick, type State, type Unit } from "../core/game";
+import { point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
 import { artwork, pixel } from "./art";
 
 export class MapScene extends Phaser.Scene {
+  private revision = 0;
   private timer = 0;
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private bars!: Phaser.GameObjects.Graphics;
@@ -17,10 +19,10 @@ export class MapScene extends Phaser.Scene {
     super("map");
   }
   create() {
-    artwork(this);
+    artwork(this, this.state);
     this.add.image(0, 0, "ground").setOrigin(0);
     this.bars = this.add.graphics().setDepth(5);
-    this.cameras.main.setBounds(0, 0, 768, 384);
+    this.cameras.main.setBounds(0, 0, 768, 768);
     this.focusMap(false);
     this.scale.on("resize", () => this.focusMap(false));
     this.inputHandlers();
@@ -93,9 +95,11 @@ export class MapScene extends Phaser.Scene {
       )
         return;
       const p = c.getWorldPoint(start.x, start.y);
-      const index = plots.findIndex(
-        ([x, y]) => Math.floor(p.x / 32) === x && Math.floor(p.y / 32) === y,
-      );
+      const index = this.state.plots
+        .map((b) => coordinates(b.tile))
+        .findIndex(
+          ([x, y]) => Math.floor(p.x / 32) === x && Math.floor(p.y / 32) === y,
+        );
       if (index >= 0) this.tap(index);
     };
     canvas.onwheel = (e) => {
@@ -114,6 +118,11 @@ export class MapScene extends Phaser.Scene {
       this.timer -= stepMs;
       this.refresh();
     }
+    if (this.revision !== s.revision) {
+      artwork(this, s);
+      this.revision = s.revision;
+    }
+    const plots = s.plots.map((b) => coordinates(b.tile));
     const used = new Set<string>();
     const image = (key: string, texture: string, x: number, y: number) => {
       used.add(key);
@@ -138,14 +147,14 @@ export class MapScene extends Phaser.Scene {
       }
       if (p.stage === "wet") {
         image("tile" + i, "leaves", x, y);
-        bar(x, y + 9, 1 - p.left / crops[p.crop].grow, 0x75ddff);
+        bar(x, y + 9, 1 - p.left / p.growth, 0x75ddff);
       }
       if (p.stage === "ready")
         image("tile" + i, p.crop, x, y + Math.sin(time / 180));
     });
     for (const w of s.workers) {
       const t = w.progress
-        ? (w.progress - 1 + this.timer / stepMs) / duration(w.next)
+        ? (w.progress - 1 + this.timer / stepMs) / duration(w.next, s)
         : 0;
       const x = pixel((w.tile % 8) + ((w.next % 8) - (w.tile % 8)) * t);
       const y = pixel(
@@ -170,6 +179,18 @@ export class MapScene extends Phaser.Scene {
           g.fillStyle(color).fillCircle((pixel(tx) + x) / 2, y + bob * 4, 3);
       }
     }
+    const cart = s.cart;
+    const t = cart.progress / duration(cart.next, s);
+    const cx = pixel((cart.tile % 8) + ((cart.next % 8) - (cart.tile % 8)) * t),
+      cy = pixel(
+        Math.floor(cart.tile / 8) +
+          (Math.floor(cart.next / 8) - Math.floor(cart.tile / 8)) * t,
+      );
+    g.fillStyle(0x553546)
+      .fillRect(cx - 9, cy - 3, 18, 9)
+      .fillRect(cx - 7, cy + 6, 4, 3)
+      .fillRect(cx + 3, cy + 6, 4, 3);
+    if (cart.load) g.fillStyle(0xffce4d).fillRect(cx - 6, cy - 9, 12, 9);
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
     const draw = (u: Unit, i: number, ally: boolean) => {
       const before = this.last.get(u.id) ?? [u.x, u.y];
@@ -188,6 +209,7 @@ export class MapScene extends Phaser.Scene {
           Math.sin(time / 116 + i) * 2,
       );
       image(String(u.id), ally ? u.crop : "enemy", x, y);
+      if (!ally && s.wave === 10) this.sprites.get(String(u.id))?.setScale(1.7);
       bar(
         x,
         y - 19,

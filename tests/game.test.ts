@@ -105,7 +105,7 @@ it("Waveの飛び級・戦闘中の切替禁止、全3戦勝利と自動周回",
   for (let i = 0; i < 4; i++) grow(s, i);
   for (let i = 0; i < 4; i++) harvest(s, i);
   expect(command(s, { type: "wave", wave: 1 })).toBeTruthy();
-  for (let wave = 1; wave <= waves.length; wave++) {
+  for (let wave = 1; wave <= 3; wave++) {
     if (wave > 1) command(s, { type: "wave", wave });
     run(s, 240);
     expect(s.best).toBe(wave);
@@ -231,6 +231,7 @@ it("30分の自動栽培・出撃・Wave周回", () => {
   command(s, { type: "repeat" });
   let costs = 0;
   for (let m = 1; m <= 30; m++) {
+    command(s, { type: "sell" });
     let spent = 0;
     const start = Number(s.money);
     for (let i = 0; i < 600; i++) {
@@ -275,4 +276,129 @@ it("緊急種は高価な指定を変更せずスライムを1体だけ生産す
   run(s, 120);
   expect(s.units.map((u) => u.crop)).toEqual(["slime"]);
   expect(s.plots.every((p) => p.plan === "thorn")).toBe(true);
+});
+
+import { active, beds, stockLimit } from "../src/core/estate";
+import { multiplier } from "../src/content/rules";
+it("畑の取り置きは出撃と排他で、満員時は収穫を保留", () => {
+  const s = initial();
+  const target = {
+    type: "reserve",
+    crop: "slime",
+    index: 0,
+    count: 5,
+  } as const;
+  command(s, target);
+  for (let i = 0; i < 5; i++) {
+    grow(s);
+    harvest(s);
+  }
+  expect(s.held.length).toBe(5);
+  expect(s.units).toHaveLength(0);
+  command(s, { ...target, index: 1, count: 1 });
+  grow(s, 1);
+  expect(harvest(s, 1)).toBeTruthy();
+  expect(s.plots[1].stage).toBe("ready");
+  command(s, { ...target, count: 2 });
+  expect(s.held).toHaveLength(2);
+  expect(s.units).toHaveLength(3);
+  expect(new Set([...s.units, ...s.held].map((u) => u.id)).size).toBe(5);
+  expect(command(s, { type: "remove", tile: 14 })).toBeTruthy();
+});
+it("土地購入、道路と畑の強化、移動・撤去・雇用上限", () => {
+  const s = staffed();
+  s.money = "3000";
+  expect(command(s, { type: "build", kind: "bed", tile: 65 })).toBeTruthy();
+  command(s, { type: "land" });
+  expect(s.money).toBe("2500");
+  expect(command(s, { type: "build", kind: "bed", tile: 65 })).toBe("");
+  command(s, { type: "level", tile: 65 });
+  tick(s);
+  expect(command(s, { type: "move", tile: 65, to: 70 })).toBe("");
+  expect(s.workers.every((w) => w.target === null)).toBe(true);
+  command(s, { type: "plant", index: 4 });
+  command(s, { type: "water", index: 4 });
+  expect(s.plots[4].left).toBe(25);
+  expect(command(s, { type: "remove", tile: 70 })).toBeTruthy();
+  command(s, { type: "level", tile: 42 });
+  expect(duration(42, s)).toBe(2);
+  command(s, { type: "build", kind: "house", tile: 90 });
+  expect(beds(s)).toBe(6);
+  command(s, { type: "hire", job: "water" });
+  expect(command(s, { type: "remove", tile: 90 })).toBeTruthy();
+  command(s, { type: "fire", id: s.workers[3].id });
+  expect(command(s, { type: "remove", tile: 90 })).toBe("");
+});
+it("通路を閉じる建設は取引全体を取り消す", () => {
+  const s = initial();
+  s.money = "500";
+  command(s, { type: "build", kind: "bed", tile: 1 });
+  const before = structuredClone(s);
+  expect(command(s, { type: "build", kind: "bed", tile: 8 })).toContain("通路");
+  expect(s).toEqual(before);
+});
+it("満杯で周回停止、手動売却後に復帰、運搬中の二重売却を防止", () => {
+  const s = initial();
+  s.loot = 29;
+  s.stock = stockLimit(s);
+  s.result = "won";
+  s.best = 1;
+  command(s, { type: "repeat" });
+  run(s, 50);
+  expect(s.result).toBe("won");
+  command(s, { type: "sell" });
+  command(s, { type: "sell" });
+  expect(s.money).toBe("168");
+  tick(s);
+  expect(s.result).toBe("fight");
+  s.loot = 5;
+  tick(s);
+  expect(s.cart.load).toBe(5);
+  expect(command(s, { type: "sell" })).toBeTruthy();
+  expect(command(s, { type: "remove", tile: 14 })).toBeTruthy();
+  expect(command(s, { type: "move", tile: 14, to: 6 })).toBe("");
+  run(s, 60);
+  expect(s.stock).toBe(5);
+});
+it("戦闘死亡だけで魂を一度回収、討伐時だけ素材を付与", () => {
+  const s = initial();
+  grow(s);
+  harvest(s);
+  s.units[0].hp = 1;
+  s.units[0].x = 14;
+  s.enemies[0].hp = 1;
+  s.enemies[1].x = 14;
+  run(s, 40);
+  expect(s.souls.slime).toBe(1);
+  expect(s.loot + s.cart.load + s.stock).toBe(1);
+  expect(s.money).toBe("54");
+});
+it("属性、研究上限、軍団拡張と2編成でのWave10攻略", () => {
+  expect(multiplier("草", "火")).toBe(0.75);
+  expect(multiplier("草", "水")).toBe(1.5);
+  for (const crop of ["slime", "thorn"] as const) {
+    const s = initial();
+    s.money = "5000";
+    command(s, { type: "upgrade", key: "army" });
+    expect(active(s)).toBe(16);
+    for (let i = 0; i < 3; i++) command(s, { type: "upgrade", key: "power" });
+    expect(command(s, { type: "upgrade", key: "power" })).toBeTruthy();
+    if (crop === "thorn") command(s, { type: "research", crop });
+    for (let i = 0; i < 16; i++) {
+      s.plots[0].stage = "ready";
+      s.plots[0].crop = crop;
+      harvest(s);
+    }
+    for (let wave = 1; wave <= 10; wave++) {
+      while (s.units.length < 16) {
+        s.plots[0].stage = "ready";
+        s.plots[0].crop = crop;
+        expect(harvest(s)).toBe("");
+      }
+      if (wave > 1) expect(command(s, { type: "wave", wave })).toBe("");
+      run(s, 350);
+      expect(s.best).toBe(wave);
+      command(s, { type: "sell" });
+    }
+  }
 });

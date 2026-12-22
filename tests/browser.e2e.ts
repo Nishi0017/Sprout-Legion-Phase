@@ -94,12 +94,12 @@ for (const mobile of [false, true]) {
 }
 test("無人で敗北したら資金を維持し再挑戦", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Wave 1" }).click();
+  await page.getByRole("button", { name: "Wave 1", exact: true }).click();
   await expect(page.locator("footer")).toContainText("敗北", {
     timeout: 35000,
   });
   await expect(page.locator("strong")).toHaveText("50 G");
-  await page.getByRole("button", { name: "Wave 1" }).click();
+  await page.getByRole("button", { name: "Wave 1", exact: true }).click();
   await expect(page.locator("footer")).toContainText("門 12/12");
 });
 
@@ -177,5 +177,56 @@ test("スマホで雇用・資金不足・解雇", async ({ browser }) => {
   await tap("栽培設定");
   await tap("ソーンを研究");
   await expect(page.getByRole("alert")).toContainText("研究資金");
+  await page.close();
+});
+
+test("スマホの経営画面で道路の建設・移動・強化・撤去、取り置きと売却", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await tap("経営");
+  await tap("道路 10 G");
+  await tap("移動");
+  await tap("マス 2");
+  await tap("ここに移動");
+  await tap("強化 10 G");
+  await expect(page.getByRole("dialog")).toContainText("道路 Lv.2");
+  await tap("撤去");
+  await tap("マス 28");
+  await page.getByRole("dialog").getByRole("button", { name: "＋" }).tap();
+  await tap("閉じる");
+  const box = (await page.locator("canvas").boundingBox())!;
+  const plot = () =>
+    page.touchscreen.tap(
+      box.x + box.width / 2 - box.height / 16,
+      box.y + (112 * box.height) / 256,
+    );
+  await plot();
+  await tap("水やり");
+  await plot();
+  await expect(page.getByRole("status")).toContainText("「収穫」", {
+    timeout: 9000,
+  });
+  await tap("収穫");
+  await plot();
+  await expect(page.locator("header")).toContainText("軍団 0/12");
+  await tap("経営");
+  await tap("マス 28");
+  await expect(page.getByRole("dialog")).toContainText("1 / 1");
+  await page.getByRole("dialog").getByRole("button", { name: "−" }).tap();
+  await tap("在庫");
+  await expect(page.locator("strong")).toHaveText("54 G", { timeout: 20000 });
+  await expect(page.getByRole("dialog")).toContainText("倉庫 3/30", {
+    timeout: 10000,
+  });
+  await tap("戦場・倉庫から売却 ＋6 G");
+  await expect(page.locator("strong")).toHaveText("60 G");
+  await page.screenshot({ path: test.info().outputPath("inventory.png") });
   await page.close();
 });

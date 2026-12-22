@@ -376,3 +376,53 @@ footer section:nth-child(2) button:last-child {
     bottom: 6px;
   }
 }
+.land {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  max-height: 36dvh;
+  overflow: auto;
+  padding: 3px;
+  margin-bottom: 14px;
+}
+.land button {
+  font-size: 12px;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  background: #406e50;
+}
+.land .bed {
+  background: #98553a;
+}
+.land .road {
+  background: #8f754a;
+}
+.land .house {
+  background: #ad4150;
+}
+.land .store {
+  background: #355796;
+}
+.land button[aria-pressed="true"] {
+  background: #ffd478;
+}
+.waveList {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex: 1;
+  padding: 4px;
+}
+.waveList button {
+  min-width: 48px !important;
+  padding: 0 4px !important;
+}
+@media (max-width: 700px) {
+  .management {
+    gap: 4px;
+  }
+  .management button {
+    padding: 0 7px;
+  }
+}

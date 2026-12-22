@@ -30,7 +30,6 @@ const enemy = [
   "kbbpppppppbbk",
   ".kkkkkkkkkkk.",
 ];
-import { plots, roads } from "../content/rules";
 const sprout = [
   ...leaves,
   "...kkkkkkk...",
@@ -90,8 +89,12 @@ function worker(color: string) {
   ].map((row) => row.replaceAll("a", color));
 }
 export const pixel = (n: number) => n * 32 + 16;
-export function artwork(scene: Phaser.Scene) {
-  const texture = scene.textures.createCanvas("ground", 768, 384)!;
+import type { State } from "../core/game";
+import { point } from "../core/estate";
+export function artwork(scene: Phaser.Scene, s: State) {
+  const texture = scene.textures.exists("ground")
+    ? (scene.textures.get("ground") as Phaser.Textures.CanvasTexture)
+    : scene.textures.createCanvas("ground", 768, 768)!;
   const ctx = texture.context;
   function rect(x: number, y: number, w: number, h: number, c: string) {
     ctx.fillStyle = c;
@@ -102,7 +105,7 @@ export function artwork(scene: Phaser.Scene) {
     seed = (seed * 16807) % 2147483647;
     return Math.floor((seed / 2147483647) * n);
   }
-  for (let j = 0; j < 12; j++)
+  for (let j = 0; j < 24; j++)
     for (let i = 0; i < 24; i++) {
       const x = i * 32,
         y = j * 32;
@@ -141,27 +144,12 @@ export function artwork(scene: Phaser.Scene) {
         }
       }
     }
-  function tree(x: number, y: number) {
-    rect(x - 14, y + 10, 30, 7, "#649d54");
-    rect(x - 4, y - 3, 9, 17, "#774636");
-    for (const [dy, w, c] of [
-      [-18, 14, "#255849"],
-      [-25, 9, "#255849"],
-      [-18, 12, "#32765a"],
-      [-24, 7, "#448f51"],
-      [-16, 10, "#57a755"],
-      [-23, 6, "#77c451"],
-      [-20, 4, "#9ad85a"],
-    ] as const)
-      rect(x - w, y + dy, w * 2, w + 10, c);
-  }
-  for (let y = 0; y < 400; y += 28) {
-    tree(9, y);
-    tree(242, y < 95 || y > 195 ? y : 400);
-  }
-  for (let x = 12; x < 256; x += 25) {
-    tree(x, 20);
-    tree(x, 245);
+  rect(0, s.lots * 256, 256, 768 - s.lots * 256, "#346451");
+  for (let i = 0; i < s.lots * 64; i++) {
+    const x = (i % 8) * 32,
+      y = Math.floor(i / 8) * 32;
+    rect(x, y, 32, 1, "#779f53");
+    rect(x, y, 1, 32, "#779f53");
   }
   for (let x = 290; x < 760; x += 28)
     for (const y of [12 + random(38), 220 + random(20)]) {
@@ -170,18 +158,8 @@ export function artwork(scene: Phaser.Scene) {
       rect(x, y - 7, 12, 8, "#af7770");
       rect(x + 2, y - 9, 9, 4, "#e29b78");
     }
-  for (const [x, y] of [
-    [88, 89],
-    [88, 168],
-  ]) {
-    rect(x, y, 81, 5, "#854636");
-    rect(x, y, 81, 2, "#ffc373");
-    for (let k = 0; k <= 80; k += 16) {
-      rect(x + k, y - 5, 5, 13, "#934f38");
-      rect(x + k, y - 6, 4, 10, "#ffd584");
-    }
-  }
-  for (const [x, y] of plots) {
+  for (const { tile } of s.plots) {
+    const [x, y] = point(tile);
     const u = x * 32,
       v = y * 32;
     rect(u, v, 32, 32, "#fff19b");
@@ -202,27 +180,42 @@ export function artwork(scene: Phaser.Scene) {
     rect(278, y - 39, 6, 6, "#ffe795");
   }
 
-  for (const n of roads) {
+  for (const { tile: n } of s.sites.filter((b) => b.kind === "road")) {
     const x = (n % 8) * 32,
       y = Math.floor(n / 8) * 32;
     rect(x, y, 32, 32, "#e8bd7d");
     for (let j = 0; j < 3; j++)
       rect(x + 3 + j * 9, y + 6 + (j % 2) * 16, 6, 3, "#cf9959");
   }
-  // Farmhouse with its entrance facing the path.
-  rect(29, 122, 39, 37, "#673c3a");
-  rect(32, 124, 33, 31, "#ffdd9b");
-  for (let j = 0; j < 6; j++) {
-    rect(39 - j * 3, 104 + j * 4, 19 + j * 6, 6, "#823e43");
-    rect(41 - j * 3, 104 + j * 4, 15 + j * 6, 3, "#ef7351");
-  }
-  rect(43, 139, 11, 19, "#623943");
-  rect(50, 148, 2, 3, "#ffdf68");
-  for (const x of [33, 56]) {
-    rect(x, 134, 8, 9, "#774c48");
-    rect(x + 1, 135, 5, 6, "#95ecf2");
+  for (const b of s.sites) {
+    const x = (b.tile % 8) * 32,
+      y = Math.floor(b.tile / 8) * 32;
+    if (b.kind === "house" || b.kind === "store") {
+      const store = b.kind === "store";
+      rect(x + 2, y + 9, 28, 22, "#65404a");
+      rect(x + 4, y + 10, 24, 18, "#ffdf9c");
+      for (let k = 0; k < 5; k++) {
+        rect(x + 8 - k * 2, y + k * 2 + 1, 16 + k * 4, 4, "#52374c");
+        rect(
+          x + 9 - k * 2,
+          y + k * 2,
+          14 + k * 4,
+          3,
+          store ? "#4d92b8" : "#e36545",
+        );
+      }
+      rect(x + (store ? 6 : 12), y + 16, store ? 20 : 8, 14, "#694135");
+      if (store) {
+        for (let k = 0; k < 3; k++)
+          rect(x + 8, y + 17 + 4 * k, 16, 2, "#c18751");
+      } else {
+        for (const left of [5, 22]) rect(x + left, y + 16, 5, 6, "#73c8de");
+      }
+    }
+    for (let i = 1; i < b.level; i++) rect(x + i * 5, y + 2, 4, 4, "#fff278");
   }
   texture.refresh();
+  if (scene.textures.exists("enemy")) return;
   for (const [key, rows] of Object.entries({
     enemy,
     slime: sprout,

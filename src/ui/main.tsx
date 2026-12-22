@@ -1,3 +1,7 @@
+import { Economy } from "./Economy";
+import { active, beds } from "../core/estate";
+import { full } from "../core/game";
+import { elements } from "../content/rules";
 import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
@@ -14,6 +18,8 @@ let tool: Tool = "plant",
   until = 0;
 function hint() {
   if (s.clock < until) return message;
+  if (s.result !== "fight" && full(s, s.wave))
+    return "素材枠不足　経営 → 在庫で売却してください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1 に再挑戦";
   if (s.clock < s.noticeUntil) return s.notice;
   const blocked = s.workers.find((w) => w.blocked);
@@ -40,6 +46,15 @@ function hint() {
 const snapshot = () =>
   JSON.stringify([
     s.money,
+    s.revision,
+    s.stock,
+    s.loot,
+    s.cart.load,
+    s.held.length,
+    s.souls,
+    s.power,
+    s.army,
+    s.plots.map((p) => p.targets),
     s.wave,
     s.best,
     s.units.length,
@@ -67,7 +82,7 @@ const scene = new MapScene(
   () => update(),
 );
 function App() {
-  const [panel, open] = useState<"staff" | "plan" | null>(null);
+  const [panel, open] = useState<"staff" | "plan" | "economy" | null>(null);
   const plan = s.plots[0].plan;
   const same = s.plots.every((p) => p.plan === plan);
   const [, set] = useState(snapshot);
@@ -99,7 +114,7 @@ function App() {
         </h1>
         <strong>{s.money} G</strong>
         <div>
-          軍団 {s.units.length}/{farm.active}
+          軍団 {s.units.length}/{active(s)}
         </div>
         <div>
           待機 {s.queue.length}/{farm.queue}
@@ -122,9 +137,10 @@ function App() {
         </nav>
         <div className="management">
           <button onClick={() => open("staff")}>
-            雇用 {s.workers.length}/{housing.beds}
+            雇用 {s.workers.length}/{beds(s)}
           </button>
           <button onClick={() => open("plan")}>栽培設定</button>
+          <button onClick={() => open("economy")}>経営</button>
         </div>
       </article>
       <aside role="status">{hint()}</aside>
@@ -167,22 +183,25 @@ function App() {
             }
             　
             <small>
-              門 {s.gateHP}/{gate.hp}　移動{" "}
+              {s.wave === 10 ? "ボス " : ""}
+              {elements[s.wave - 1]}　門 {s.gateHP}/{gate.hp}　移動{" "}
               {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
               {s.enemies.length}
             </small>
           </h2>
-          {waves.map((_, i) => (
-            <button
-              key={i}
-              aria-label={"Wave " + (i + 1)}
-              disabled={s.result === "fight" || i > s.best}
-              onClick={() => send({ type: "wave", wave: i + 1 })}
-            >
-              {i < s.best ? "✓ " : ""}
-              {i + 1}
-            </button>
-          ))}
+          <div className="waveList">
+            {waves.map((_, i) => (
+              <button
+                key={i}
+                aria-label={"Wave " + (i + 1)}
+                disabled={s.result === "fight" || i > s.best}
+                onClick={() => send({ type: "wave", wave: i + 1 })}
+              >
+                {i < s.best ? "✓ " : ""}
+                {i + 1}
+              </button>
+            ))}
+          </div>
           <button
             aria-pressed={s.repeat}
             onClick={() => send({ type: "repeat" })}
@@ -203,7 +222,9 @@ function App() {
             <button className="close" onClick={() => open(null)}>
               閉じる
             </button>
-            {panel === "staff" ? (
+            {panel === "economy" ? (
+              <Economy s={s} send={send} />
+            ) : panel === "staff" ? (
               <Staff s={s} send={send} />
             ) : (
               <Plans s={s} send={send} />

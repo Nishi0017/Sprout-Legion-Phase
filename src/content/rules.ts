@@ -78,3 +78,54 @@ export const obstacles = [
   44,
   ...plots.map(([x, y]) => x + 8 * y),
 ];
+
+export const buildings = {
+  bed: { name: "畑", cost: 60 },
+  road: { name: "道路", cost: 10 },
+  house: { name: "住宅", cost: 160 },
+  store: { name: "倉庫", cost: 100 },
+};
+export type Building = keyof typeof buildings;
+export const economy = {
+  land: 500,
+  landRate: 1.65,
+  maxLots: 3,
+  maxLevel: 3,
+  storage: 30,
+  held: 5,
+  buffer: 30,
+  sale: 2,
+  cartLoad: 5,
+  exit: 39,
+};
+export const upgrades = {
+  power: { name: "攻撃力 +1", cost: 100 },
+  army: { name: "出撃上限 +4", cost: 150 },
+};
+export const elements = [
+  "無",
+  "無",
+  "無",
+  "火",
+  "水",
+  "草",
+  "火",
+  "水",
+  "草",
+  "火",
+];
+export const affinity = { slime: "無", mash: "草", thorn: "草" };
+export function multiplier(a: string, b: string) {
+  const beats = ["火草", "草水", "水火"];
+  return beats.includes(a + b) ? 1.5 : beats.includes(b + a) ? 0.75 : 1;
+}
+waves.push(
+  ...Array.from({ length: 6 }, (_, i) => ({
+    count: 5,
+    hp: 15 + 4 * i,
+    damage: 4 + i,
+    bounty: 8 + i,
+    bonus: 25 + i * 5,
+  })),
+  { count: 1, hp: 420, damage: 18, bounty: 80, bonus: 200 },
+);

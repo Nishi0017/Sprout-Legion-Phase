@@ -1,0 +1,242 @@
+import Decimal from "break_eternity.js";
+import {
+  buildings,
+  type Building,
+  type Crop,
+  economy as rule,
+  farm,
+  housing,
+  plots,
+  roads,
+  upgrades,
+} from "../content/rules";
+import type { State, Unit } from "./game";
+import { adjacent, release, routeTo, duration } from "./workers";
+export type Structure = { tile: number; kind: Building; level: number };
+export type Management =
+  | { type: "build"; tile: number; kind: Building }
+  | { type: "move"; tile: number; to: number }
+  | { type: "remove" | "level"; tile: number }
+  | { type: "land" }
+  | { type: "sell" }
+  | { type: "upgrade"; key: keyof typeof upgrades }
+  | { type: "reserve"; index: number; crop: Crop; count: number };
+export function estate() {
+  const sites: Structure[] = [
+    { tile: 33, kind: "house", level: 1 },
+    { tile: 14, kind: "store", level: 1 },
+  ];
+  for (const tile of roads) sites.push({ tile, kind: "road", level: 1 });
+  for (const [x, y] of plots)
+    sites.push({ tile: x + y * 8, kind: "bed", level: 1 });
+  return {
+    sites,
+    lots: 1,
+    revision: 0,
+    power: 0,
+    army: 0,
+    stock: 0,
+    loot: 0,
+    souls: { slime: 0, mash: 0, thorn: 0 },
+    cart: { tile: rule.exit, load: 0, progress: 0, next: rule.exit },
+    held: [] as Unit[],
+  };
+}
+export function bed(tile: number) {
+  return {
+    tile,
+    plan: "slime" as Crop,
+    crop: "slime" as Crop,
+    stage: "empty" as "empty" | "seed" | "wet" | "ready",
+    left: 0,
+    growth: 0,
+    emergency: false,
+    targets: { slime: 0, mash: 0, thorn: 0 },
+  };
+}
+export const point = (tile: number) => [tile % 8, Math.floor(tile / 8)];
+export const level = (s: State, kind: Building) =>
+  s.sites.reduce((n, b) => n + (b.kind === kind ? b.level : 0), 0);
+export const beds = (s: State) => level(s, "house") * housing.beds;
+export const active = (s: State) => farm.active + 4 * s.army;
+export const price = (s: State) =>
+  Math.ceil(rule.land * rule.landRate ** (s.lots - 1));
+export const stockLimit = (s: State) => level(s, "store") * rule.storage;
+export const holdLimit = (s: State) => level(s, "store") * rule.held;
+export function entrance(s: State) {
+  return adjacent(s.sites.find((b) => b.kind === "house")!.tile, s.lots).find(
+    (n) => !s.blocked.includes(n),
+  )!;
+}
+export function wants(s: State, index: number) {
+  const p = s.plots[index];
+  return (
+    !p.emergency &&
+    s.held.filter((u) => u.home === p.tile && u.crop === p.crop).length <
+      p.targets[p.crop]
+  );
+}
+export function space(s: State, index: number) {
+  if (wants(s, index))
+    return s.held.length < holdLimit(s)
+      ? ""
+      : "取り置き満杯。倉庫を強化してください";
+  return s.units.length >= active(s) && s.queue.length >= farm.queue
+    ? "出撃待ち満員"
+    : "";
+}
+export function dispatch(s: State, u: Unit) {
+  if (s.units.length < active(s)) s.units.push(u);
+  else s.queue.push(u);
+}
+function layout(s: State) {
+  s.blocked = s.sites.filter((b) => b.kind !== "road").map((b) => b.tile);
+  if (!s.plots.length || !beds(s)) return "畑と住宅を各1つ残してください";
+  if (beds(s) < s.workers.length) return "雇用人数が住宅定員を超えます";
+  if (stockLimit(s) < s.stock + s.cart.load || holdLimit(s) < s.held.length)
+    return "倉庫の空きが足りません";
+  const seen = new Set([rule.exit]),
+    open = [rule.exit];
+  for (const n of open)
+    for (const tile of adjacent(n, s.lots)) {
+      if (!seen.has(tile) && !s.blocked.includes(tile)) {
+        seen.add(tile);
+        open.push(tile);
+      }
+    }
+  if (
+    seen.size + s.blocked.length !== s.lots * 64 ||
+    s.blocked.some((n) => !adjacent(n, s.lots).some((t) => seen.has(t)))
+  )
+    return "門への通路を確保してください";
+  for (const w of [...s.workers, s.cart])
+    if (!seen.has(w.tile) || (w.progress && !seen.has(w.next)))
+      return "移動中の道は空けてください";
+  for (const w of s.workers) release(w);
+  s.revision++;
+  return "";
+}
+export function manage(s: State, a: Management): string {
+  const money = new Decimal(s.money);
+  if (a.type === "sell") {
+    const qty = s.stock + s.loot;
+    if (!qty) return "売却できる素材がありません";
+    s.money = money.add(qty * rule.sale).toString();
+    s.stock = s.loot = 0;
+    return "";
+  }
+  if (a.type === "upgrade") {
+    if (!Object.hasOwn(upgrades, a.key) || s[a.key] >= rule.maxLevel)
+      return "研究上限です";
+    const cost = upgrades[a.key].cost * (1 + s[a.key]);
+    if (money.lt(cost)) return "研究資金が不足しています";
+    s.money = money.sub(cost).toString();
+    s[a.key]++;
+    return "";
+  }
+  if (a.type === "reserve") {
+    const p = s.plots[a.index];
+    if (
+      !p ||
+      !s.unlocked.includes(a.crop) ||
+      !Number.isSafeInteger(a.count) ||
+      a.count < 0 ||
+      a.count > holdLimit(s)
+    )
+      return "取り置き目標が範囲外です";
+    const extra = s.held
+      .filter((u) => u.home === p.tile && u.crop === a.crop)
+      .slice(a.count);
+    if (extra.length > active(s) + farm.queue - s.units.length - s.queue.length)
+      return "出撃枠が不足しています";
+    p.targets[a.crop] = a.count;
+    s.held = s.held.filter((u) => !extra.includes(u));
+    for (const u of extra) dispatch(s, u);
+    return "";
+  }
+  // Validate a complete candidate layout before cancelling reservations or charging.
+  const next = structuredClone(s);
+  let cost = 0;
+  if (a.type === "land") {
+    if (s.lots >= rule.maxLots) return "拡張上限です";
+    cost = price(s);
+    next.lots++;
+  } else {
+    const site = next.sites.find((b) => b.tile === a.tile);
+    const vacant = (n: number) =>
+      Number.isInteger(n) &&
+      n >= 0 &&
+      n < s.lots * 64 &&
+      n !== rule.exit &&
+      !next.sites.some((b) => b.tile === n);
+    if (a.type === "build") {
+      if (!vacant(a.tile) || !Object.hasOwn(buildings, a.kind))
+        return "ここには建設できません";
+      cost = buildings[a.kind].cost;
+      next.sites.push({ kind: a.kind, tile: a.tile, level: 1 });
+      if (a.kind === "bed") next.plots.push(bed(a.tile));
+    } else {
+      if (!site) return "施設を選択してください";
+      const p = next.plots.find((p) => p.tile === a.tile);
+      if (a.type === "level") {
+        if (site.level >= rule.maxLevel) return "最大レベルです";
+        cost = buildings[site.kind].cost * site.level++;
+      } else if (a.type === "move") {
+        if (!vacant(a.to)) return "移動先が使えません";
+        site.tile = a.to;
+        if (p) {
+          p.tile = a.to;
+          for (const u of next.held)
+            if (u.home === a.tile) {
+              u.home = a.to;
+              [u.x, u.y] = point(a.to);
+            }
+        }
+      } else {
+        if (
+          p &&
+          (p.stage !== "empty" || next.held.some((u) => u.home === p.tile))
+        )
+          return "収穫と取り置き解除が必要です";
+        next.plots = next.plots.filter((q) => q !== p);
+        next.sites = next.sites.filter((b) => b !== site);
+      }
+    }
+  }
+  if (money.lt(cost)) return "資金が不足しています";
+  const error = layout(next);
+  if (error) return error;
+  next.money = money.sub(cost).toString();
+  Object.assign(s, next);
+  return "";
+}
+export function transport(s: State) {
+  const c = s.cart;
+  if (c.progress) {
+    if (++c.progress >= duration(c.next, s)) {
+      c.tile = c.next;
+      c.progress = 0;
+    }
+    return;
+  }
+  if (!c.load && c.tile === rule.exit) {
+    c.load = Math.min(s.loot, rule.cartLoad, stockLimit(s) - s.stock);
+    s.loot -= c.load;
+    if (!c.load) return;
+  }
+  const goals = c.load
+    ? s.sites
+        .filter((b) => b.kind === "store")
+        .flatMap((b) => adjacent(b.tile, s.lots))
+    : [rule.exit];
+  if (goals.includes(c.tile)) {
+    s.stock += c.load;
+    c.load = 0;
+    return;
+  }
+  const next = routeTo(c.tile, goals, s.blocked, s)?.[0];
+  if (next !== undefined) {
+    c.next = next;
+    c.progress = 1;
+  }
+}

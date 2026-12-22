@@ -1,3 +1,4 @@
+import { beds } from "../core/estate";
 import { useState } from "react";
 import { jobs, crops, housing, type Crop } from "../content/rules";
 import { hireCost } from "../core/workers";
@@ -8,7 +9,7 @@ export function Staff({ s, send }: Props) {
   return (
     <>
       <h2>
-        住宅　{s.workers.length} / {housing.beds} 人
+        住宅　{s.workers.length} / {beds(s)} 人
       </h2>
       <p>
         各係を1人ずつ雇い、自動周回を ON
@@ -21,7 +22,7 @@ export function Staff({ s, send }: Props) {
             <small>× {s.workers.filter((w) => w.job === job).length}</small>
           </span>
           <button
-            disabled={s.workers.length >= housing.beds}
+            disabled={s.workers.length >= beds(s)}
             aria-label={jobs[job].name + "を雇用"}
             onClick={() => send({ type: "hire", job })}
           >
@@ -29,7 +30,7 @@ export function Staff({ s, send }: Props) {
           </button>
         </div>
       ))}
-      {s.workers.length === housing.beds && <p>住宅が満員です</p>}
+      {s.workers.length === beds(s) && <p>住宅が満員です</p>}
       {s.workers.length > 0 && (
         <h3>
           勤務中 <small>解雇時の返金なし</small>
@@ -126,7 +127,7 @@ export function Plans({ s, send }: Props) {
       <div className="row">
         <button
           onClick={() => {
-            send({ type: "plan", crop: kind, from: 0, to: 3 });
+            send({ type: "plan", crop: kind, from: 0, to: 3, all: true });
             setFirst(null);
           }}
         >

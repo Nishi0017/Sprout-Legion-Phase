@@ -1,4 +1,5 @@
 import { housing, jobs, roads, plots, farm, crops } from "../content/rules";
+import { space } from "./estate";
 import type { State, Tool } from "./game";
 import Decimal from "break_eternity.js";
 
@@ -20,18 +21,30 @@ export function hireCost(s: State, job: Tool) {
       housing.rate ** s.workers.filter((w) => w.job === job).length,
   );
 }
-export function duration(tile: number) {
+export function duration(tile: number, s?: State) {
+  if (s) {
+    const road = s.sites.find((b) => b.kind === "road" && b.tile === tile);
+    return road ? 4 - road.level : housing.grassTicks;
+  }
   return roads.includes(tile) ? housing.roadTicks : housing.grassTicks;
 }
-function adjacent(tile: number) {
-  return [tile - 8, tile + 8, tile - 1, tile + 1].filter(
-    (n) => n >= 0 && n < 64 && Math.abs((n % 8) - (tile % 8)) <= 1,
+export function adjacent(tile: number, lots = 1) {
+  return [tile + 8, tile - 8, tile - 1, tile + 1].filter(
+    (n) => n >= 0 && n < 64 * lots && Math.abs((n % 8) - (tile % 8)) <= 1,
   );
 }
-// Dijkstra on the fixed 8×8 farm. Route ends beside the bed.
+// Dijkstra on the purchased land. Route ends beside the bed.
 export function path(start: number, index: number, blocked: number[]) {
   const [x, y] = plots[index];
   const goals = adjacent(y * 8 + x);
+  return routeTo(start, goals, blocked);
+}
+export function routeTo(
+  start: number,
+  goals: number[],
+  blocked: number[],
+  s?: State,
+) {
   const costs = new Map([[start, 0]]);
   const open = [start],
     prev = new Map<number, number>();
@@ -46,9 +59,9 @@ export function path(start: number, index: number, blocked: number[]) {
       }
       return result;
     }
-    for (const n of adjacent(tile)) {
+    for (const n of adjacent(tile, s?.lots)) {
       if (blocked.includes(n)) continue;
-      const cost = costs.get(tile)! + duration(n);
+      const cost = costs.get(tile)! + duration(n, s);
       if (cost >= (costs.get(n) ?? Infinity)) continue;
       costs.set(n, cost);
       prev.set(n, tile);
@@ -81,15 +94,11 @@ function reserve(s: State, w: Worker, free: boolean) {
       w.blocked = "種代不足";
       continue;
     }
-    if (
-      w.job === "harvest" &&
-      s.units.length >= farm.active &&
-      s.queue.length >= farm.queue
-    ) {
-      w.blocked = "出撃待ち満員";
+    if (w.job === "harvest" && space(s, i)) {
+      w.blocked = space(s, i);
       continue;
     }
-    const route = path(w.tile, i, s.blocked);
+    const route = routeTo(w.tile, adjacent(p.tile, s.lots), s.blocked, s);
     if (!route) {
       w.blocked = "到達不能";
       continue;
@@ -114,7 +123,7 @@ export function work(
         release(w);
         continue;
       }
-      if (++w.progress >= duration(w.next)) {
+      if (++w.progress >= duration(w.next, s)) {
         w.tile = w.next;
         w.progress = 0;
       }
