@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>かぶの遠征隊</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#122335;color:#fff4d4;font: bold 16px system-ui,sans-serif}
+main{max-width:940px;margin:auto;padding:4vh 16px}
+header,section,aside{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:clamp(19px,4vw,34px);margin:0;letter-spacing:.05em}
+small{color:#86daba;letter-spacing:.19em;font-size:11px}
+output{color:#ffcf62;font:bold clamp(21px,4vw,32px) monospace}
+canvas{display:block;width:100%;image-rendering:pixelated}
+#field{border-radius:10px;margin:20px 0;box-shadow:0 5px #091625}
+aside{font-size:14px;color:#a9c1ce}
+h2{font-size:19px;color:#fff4d4;margin:0}
+section{margin:12px 0 20px}
+button{flex:1;min-width:0;border:0;background:#254357;border-radius:9px;color:inherit;padding:8px;box-shadow:0 4px #081a28;font:inherit;cursor:pointer;touch-action:manipulation}
+button:hover:enabled,button:focus-visible{outline:2px solid #ffd675}
+button:active:enabled{transform:translateY(2px)}
+span{display:block;padding:9px 0;background:#ffcf62;color:#372b29;border-radius:5px;font-size:clamp(12px,2vw,16px)}
+button:disabled span{background:#37596b;color:#fff}
+button:disabled{cursor:default}
+button[data-stage="3"] span{background:#99e198}
+p{text-align:center;color:#bed3de;font-size:14px;line-height:1.8}
+@media(max-width:560px){section{gap:6px}button{padding:4px}main{padding:24px 8px}aside,p{font-size:12px}header{gap:4px}small{letter-spacing:.08em}}
+</style>
+<main>
+<header><div><small>SPROUT SORTIE</small><h1>かぶの遠征隊</h1></div>
+<div id="score"></div><output></output></header>
+<canvas id="field" width="360" height="132" aria-label="草原の戦闘"></canvas>
+<aside><h2>かぶ畑</h2><div id="status"></div></aside>
+<section></section>
+<p>畑で種をまき、水をやろう。収穫したかぶは自動で出撃！<br>スライムを倒すと 12 G。遠征を終えたかぶは引退します。</p>
+</main>
+<script type="module" src="./view.mjs"></script>
+</html>
