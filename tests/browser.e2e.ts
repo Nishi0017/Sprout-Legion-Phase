@@ -72,12 +72,11 @@ for (const mobile of [false, true]) {
       await expect(page.locator("footer")).toContainText("移動 0");
       await page.screenshot({ path: test.info().outputPath("battle.png") });
       await expect(gold).toHaveText("74 G", { timeout: 22000 });
-      await expect(page.locator("footer")).toContainText("勝利");
+      await expect(page.locator(".waveLabel")).toHaveText("Wave 1-2");
       await button("農場").click();
       await button("種まき").click();
       await tap();
       await expect(gold).toHaveText("73 G");
-      await button("Wave 1").click();
       await expect(page.locator("footer")).toContainText("戦闘中");
       if (mobile) {
         await page.setViewportSize({ width: 844, height: 390 });
@@ -94,12 +93,12 @@ for (const mobile of [false, true]) {
 }
 test("無人で敗北したら資金を維持し再挑戦", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Wave 1", exact: true }).click();
+  await page.getByRole("button", { name: "出撃", exact: true }).click();
   await expect(page.locator("footer")).toContainText("敗北", {
     timeout: 35000,
   });
   await expect(page.locator("strong")).toHaveText("50 G");
-  await page.getByRole("button", { name: "Wave 1", exact: true }).click();
+  await page.getByRole("button", { name: "出撃", exact: true }).click();
   await expect(page.locator("footer")).toContainText("門 12/12");
 });
 
@@ -221,9 +220,13 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await expect(page.getByRole("dialog")).toContainText("1 / 1");
   await page.getByRole("dialog").getByRole("button", { name: "−" }).tap();
   await tap("在庫");
-  await expect(page.locator("strong")).toHaveText("54 G", { timeout: 20000 });
+  await expect(page.locator("strong")).toHaveText("54 G", { timeout: 25000 });
+  await tap("閉じる");
+  await tap("Wave 1-2 の準備");
+  await tap("経営");
+  await tap("在庫");
   await expect(page.getByRole("dialog")).toContainText("倉庫 3/30", {
-    timeout: 10000,
+    timeout: 15000,
   });
   await tap("戦場・倉庫から売却 ＋6 G");
   await expect(page.locator("strong")).toHaveText("60 G");
@@ -522,3 +525,41 @@ for (const mobile of [false, true]) {
     },
   );
 }
+
+test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出撃を開始", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 360, height: 740 },
+  });
+  await page.goto("/");
+  await page.locator("canvas").waitFor();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save";
+    const data = JSON.parse(localStorage.getItem(key)!);
+    Object.assign(data.state, { wave: 10, best: 10, tutorial: "skip" });
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  const label = page.locator(".waveLabel");
+  await expect(label).toHaveText("Wave 1-10");
+  const dots = page.locator(".waveDots li");
+  await expect(dots).toHaveCount(10);
+  expect((await dots.last().boundingBox())!.width).toBeGreaterThan(
+    (await dots.first().boundingBox())!.width,
+  );
+  await page.getByRole("button", { name: "次のWave" }).tap();
+  await expect(label).toHaveText("Wave 2-1");
+  await expect(page.getByRole("button", { name: "次のWave" })).toBeDisabled();
+  await page.getByRole("button", { name: "前のWave" }).tap();
+  await expect(label).toHaveText("Wave 1-10");
+  await page.getByRole("button", { name: "出撃", exact: true }).tap();
+  await expect(page.getByRole("button", { name: "前のWave" })).toBeDisabled();
+  await expect(page.locator("footer")).toContainText("戦闘中");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+  await page.close();
+});

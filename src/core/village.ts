@@ -117,7 +117,7 @@ export function growVillage(s: State) {
 }
 export function villageCommand(s: State, a: VillageAction) {
   if (a.type === "advance") {
-    if (s.advanced || locked(s)) return "Wave 3攻略とマッシュ研究が必要です";
+    if (s.advanced || locked(s)) return "Wave 1-3攻略とマッシュ研究が必要です";
     s.advanced = true;
     return "";
   }

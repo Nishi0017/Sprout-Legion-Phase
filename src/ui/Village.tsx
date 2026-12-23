@@ -1,5 +1,6 @@
 import { Lab } from "./Lab";
 import {
+  waveLabel,
   methods,
   specialists,
   creatures,
@@ -23,8 +24,8 @@ export function Village({
           牧場・池・釣り場の研究を解放します。資金、建物、軍団を引き継ぎます。
         </p>
         <p>
-          最高 Wave {s.best} / {rules.wave}　マッシュ研究{" "}
-          {s.unlocked.includes("mash") ? "済" : "未"}
+          最高 Wave {s.best ? waveLabel(s.best) : "—"} / {waveLabel(rules.wave)}
+          　マッシュ研究 {s.unlocked.includes("mash") ? "済" : "未"}
         </p>
         <button disabled={locked(s)} onClick={() => send({ type: "advance" })}>
           生き物の里に進む

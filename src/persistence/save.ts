@@ -18,10 +18,11 @@ import {
   economy,
   farm,
   waves,
+  waveDelay,
   gate,
 } from "../content/rules";
 import { active, layout } from "../core/estate";
-import type { State } from "../core/game";
+import { nextBattle, type State } from "../core/game";
 const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
 const counts = z.record(crop, int);
@@ -138,6 +139,7 @@ const state = z.object({
   notice: z.string(),
   noticeUntil: int,
   restart: int,
+  preparing: z.boolean().default(false),
   awayWave: z.int().min(-1).default(-1),
   lastCleared: int.default(0),
 });
@@ -255,5 +257,7 @@ export function decode(raw: string): Save {
     )
   )
     throw Error("無効な経路");
+  // Older saves could stop permanently on the victory screen.
+  if (s.result === "won" && !s.restart && nextBattle(s)) s.restart = waveDelay;
   return { ...data, version: 3 };
 }

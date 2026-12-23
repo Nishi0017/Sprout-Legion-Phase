@@ -1,3 +1,4 @@
+import { waveLabel } from "../content/rules";
 import { decode, key } from "../persistence/save";
 import type { Session } from "../persistence/session";
 let audio: AudioContext | undefined;
@@ -32,7 +33,9 @@ function Import({ session }: { session: Session }) {
                 "所持金 " +
                   snapshot.state.money +
                   " G、最高Wave " +
-                  snapshot.state.best +
+                  (snapshot.state.best
+                    ? waveLabel(snapshot.state.best)
+                    : "未攻略") +
                   " の記録に置き換えますか？",
               )
             )
@@ -114,12 +117,14 @@ export function SavePanel({
             <option value={0}>農場のみ</option>
             {Array.from({ length: s.best }, (_, i) => (
               <option key={i} value={i + 1}>
-                Wave {i + 1}
+                Wave {waveLabel(i + 1)}
               </option>
             ))}
           </select>
         </label>
-        <small>最大24時間の50％を反映。初勝利までは農場のみ進みます。</small>
+        <small>
+          最大24時間の50％を反映。初勝利前・敗北後・出撃準備中は農場のみ進みます。
+        </small>
         <button
           onClick={(e) => {
             if (audio) {

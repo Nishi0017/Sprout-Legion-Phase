@@ -1,5 +1,6 @@
 import { life } from "./life";
 export const stepMs = 100;
+export const waveDelay = 25;
 export const plots = [
   [3, 3],
   [4, 3],
@@ -223,3 +224,24 @@ waves.push(
   })),
   { count: 1, hp: 420, damage: 18, bounty: 80, bonus: 200 },
 );
+
+export const chapterSize = 10;
+export const waveLabel = (wave: number) =>
+  `${Math.floor((wave - 1) / chapterSize) + 1}-${((wave - 1) % chapterSize) + 1}`;
+export const bossWave = (wave: number) => wave % chapterSize === 0;
+
+// Chapter 2 tuning is provisional. Keep chapter 1 encounters and rewards intact.
+waves.push(
+  ...waves.slice(0, chapterSize).map((wave, i) =>
+    bossWave(i + 1)
+      ? { count: 1, hp: 620, damage: 23, bounty: 110, bonus: 275 }
+      : {
+          count: 5,
+          hp: 40 + i * 3,
+          damage: 10 + Math.floor(i / 2),
+          bounty: 16 + i,
+          bonus: 60 + i * 5,
+        },
+  ),
+);
+elements.push("水", "草", "火", "水", "草", "火", "水", "草", "火", "水");

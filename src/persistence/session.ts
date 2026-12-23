@@ -1,3 +1,4 @@
+import { waveLabel } from "../content/rules";
 import { initial, type State } from "../core/game";
 import { key, backup, encode, decode, type Save } from "./save";
 import { resume, elapsed } from "./away";
@@ -102,7 +103,9 @@ export class Session {
       result.materials ||
       result.losses
     ) {
-      const mode = result.wave ? "Wave " + result.wave + " 周回" : "農場のみ";
+      const mode = result.wave
+        ? "Wave " + waveLabel(result.wave) + " 周回"
+        : "農場のみ";
       this.report =
         mode +
         " ・ 有効 " +

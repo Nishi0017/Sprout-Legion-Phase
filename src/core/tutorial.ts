@@ -14,7 +14,10 @@ export function guidance(s: State) {
       if (s.units.length)
         return s.result === "fight"
           ? { target: "battle", text: "雇用資金を集めよう。戦闘は自動です" }
-          : { target: "wave", text: "Wave 1 を再戦して雇用資金を集めよう" };
+          : {
+              target: "wave",
+              text: "攻略済み Wave を選んで出撃し、雇用資金を集めよう",
+            };
     } else
       return { target: "staff", text: "初勝利！「雇用」で種まき係を雇おう" };
   }
@@ -46,6 +49,11 @@ export function guidance(s: State) {
       target: "wait",
       stage: "wet",
       text: "成長中。青いゲージが満ちるまで待とう",
+    };
+  if ((s.preparing || s.result === "lost") && s.units.length)
+    return {
+      target: "deploy",
+      text: "仲間が揃ったら「出撃」を押して再挑戦しよう",
     };
   if (s.held.length && !s.units.length)
     return {

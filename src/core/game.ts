@@ -34,6 +34,7 @@ import {
   type Crop,
   foe,
   waves,
+  waveDelay,
   gate,
 } from "../content/rules";
 import { hireCost, release, work, type Worker } from "./workers";
@@ -52,6 +53,7 @@ type Action =
   | { type: "plan"; all?: boolean; crop: Crop; from: number; to: number }
   | { [K in Tool]: { type: K; index: number } }[Tool]
   | { type: "wave"; wave: number }
+  | { type: "selectWave"; wave: number }
   | { type: "repeat" };
 export type Unit = {
   home?: number;
@@ -86,6 +88,7 @@ export type State = ReturnType<typeof village> &
     notice: string;
     noticeUntil: number;
     restart: number;
+    preparing: boolean;
   };
 export function initial(): State {
   return {
@@ -112,6 +115,7 @@ export function initial(): State {
     notice: "",
     noticeUntil: 0,
     restart: 0,
+    preparing: false,
   };
 }
 export function rescue(s: State) {
@@ -132,12 +136,16 @@ function unit(s: State, x: number, y: number, hp: number): Unit {
 export function full(s: State, w: number) {
   return s.loot + waves[w - 1].count > economy.buffer;
 }
+export function nextBattle(s: State) {
+  return s.repeat ? s.wave : s.wave < waves.length ? s.wave + 1 : null;
+}
 function begin(s: State, w: number) {
   if (full(s, w)) return "戦場の素材枠不足。経営で素材を売却してください";
   s.wave = w;
   s.gateHP = gate.hp;
   s.result = "fight";
   s.restart = 0;
+  s.preparing = false;
   const def = waves[w - 1];
   s.enemies = Array.from({ length: def.count }, (_, i) =>
     unit(s, foe.spawn + i * foe.spacing, gate.y, def.hp),
@@ -158,7 +166,8 @@ export function command(s: State, a: Action, farmOnly = false): string {
       !error &&
       a.task === "collect" &&
       !farmOnly &&
-      (s.result === "idle" || s.result === "lost")
+      s.result === "idle" &&
+      !s.preparing
     )
       begin(s, s.wave);
     return error;
@@ -180,7 +189,8 @@ export function command(s: State, a: Action, farmOnly = false): string {
       if (
         !farmOnly &&
         s.units.length > count &&
-        (s.result === "idle" || s.result === "lost")
+        s.result === "idle" &&
+        !s.preparing
       )
         begin(s, s.wave);
     }
@@ -249,11 +259,10 @@ export function command(s: State, a: Action, farmOnly = false): string {
   }
   if (a.type === "repeat") {
     s.repeat = !s.repeat;
-    if (!s.repeat) s.restart = 0;
-    else if (s.result === "won") s.restart = 25;
+    if (s.result === "won") s.restart = nextBattle(s) ? waveDelay : 0;
     return "";
   }
-  if (a.type === "wave") {
+  if (a.type === "wave" || a.type === "selectWave") {
     if (
       !Number.isInteger(a.wave) ||
       a.wave < 1 ||
@@ -261,15 +270,25 @@ export function command(s: State, a: Action, farmOnly = false): string {
     )
       return "未解放のWaveです";
     if (s.result === "fight") return "戦闘終了までお待ちください";
+    if (a.type === "selectWave") {
+      s.wave = a.wave;
+      s.result = "idle";
+      s.gateHP = gate.hp;
+      s.restart = 0;
+      s.preparing = true;
+      return "";
+    }
     return begin(s, a.wave) ?? "";
   }
   if (a.type !== "plant" && a.type !== "water" && a.type !== "harvest") {
     const error = manage(s, a);
     if (
       !error &&
+      !farmOnly &&
       a.type === "reserve" &&
       s.units.length &&
-      (s.result === "idle" || s.result === "lost")
+      s.result === "idle" &&
+      !s.preparing
     )
       begin(s, s.wave);
     return error;
@@ -287,6 +306,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       s.enemies = [];
       s.restart = 0;
       s.gateHP = gate.hp;
+      s.preparing = false;
     } else if (!emergency && money.lt(crops[kind].price))
       return "資金不足です。育成・出撃を進めましょう";
     else if (!emergency) s.money = money.sub(crops[kind].price).toString();
@@ -314,11 +334,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       if (!s.best && s.tutorial === "intro" && !farmOnly) s.tutorial = "follow";
     }
     p.stage = "empty";
-    if (
-      !farmOnly &&
-      s.units.length &&
-      (s.result === "idle" || s.result === "lost")
-    )
+    if (!farmOnly && s.units.length && s.result === "idle" && !s.preparing)
       begin(s, s.wave);
   } else return "無効な操作です";
   for (const w of s.workers) if (w.target === a.index) release(w);
@@ -363,13 +379,15 @@ export function tick(s: State, farmOnly = false) {
         : command(s, { type, index }, farmOnly),
     );
   if (farmOnly) return;
-  if (
-    s.restart > 0 &&
-    --s.restart === 0 &&
-    (s.repeat || s.result === "idle") &&
-    begin(s, s.wave)
-  )
-    s.restart = 1;
+  if (s.restart > 0 && --s.restart === 0) {
+    const wave =
+      s.result === "won"
+        ? nextBattle(s)
+        : s.result === "idle" && !s.preparing
+          ? s.wave
+          : null;
+    if (wave && begin(s, wave)) s.restart = 1;
+  }
   const def = waves[s.wave - 1];
   for (const u of [...s.units, ...s.enemies]) {
     if (u.cool) u.cool--;
@@ -467,6 +485,7 @@ export function tick(s: State, farmOnly = false) {
     s.enemies = [];
     if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "lost";
+    s.preparing = true;
   } else if (!s.enemies.length) {
     if (s.tutorial !== "skip" && s.workers.length) s.tutorial = "done";
     else if (s.tutorial === "follow") s.tutorial = "manual";
@@ -476,6 +495,6 @@ export function tick(s: State, farmOnly = false) {
       s.best = s.wave;
       gain(s, def.bonus, "初攻略");
     }
-    if (s.repeat) s.restart = 25;
+    s.restart = nextBattle(s) ? waveDelay : 0;
   }
 }

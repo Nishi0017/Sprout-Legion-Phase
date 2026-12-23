@@ -234,7 +234,7 @@ article {
   min-width: 0;
   overflow: hidden;
 }
-section button:last-child {
+section > button:last-child {
   flex: 1.65;
 }
 @media (max-width: 570px) and (orientation: portrait) {
@@ -264,12 +264,12 @@ section button:last-child {
     font-size: 14px;
   }
 }
-footer section:nth-child(2) button:last-child {
+footer section:nth-child(2) > button:last-child {
   flex: 0 0 auto;
   min-width: 112px;
 }
 @media (max-height: 500px) and (orientation: landscape) {
-  footer section:nth-child(2) button:last-child {
+  footer section:nth-child(2) > button:last-child {
     min-width: 0;
     font-size: 12px;
     padding: 0 4px;
@@ -401,16 +401,54 @@ footer section:nth-child(2) button:last-child {
 .land button[aria-pressed="true"] {
   background: #ffd478;
 }
-.waveList {
+.waveTrack {
   display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  flex: 1;
-  padding: 4px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
 }
-.waveList button {
-  min-width: 48px !important;
-  padding: 0 4px !important;
+.waveTrack button {
+  flex: 0 0 44px;
+  padding: 0;
+  font-size: 24px;
+}
+.waveProgress {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+.waveLabel {
+  color: #fff0ae;
+  font-size: 14px;
+}
+.waveDots {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3px;
+  max-width: 270px;
+  margin: 4px auto 0;
+  padding: 0 4px;
+  height: 22px;
+  list-style: none;
+}
+.waveDots li {
+  width: 9px;
+  height: 9px;
+  background: #526e7b;
+  border-radius: 50%;
+}
+.waveDots .bossDot {
+  width: 16px;
+  height: 16px;
+}
+.waveDots [data-cleared="true"] {
+  background: #98cb7f;
+}
+.waveDots [aria-current="step"] {
+  background: #ffd478;
+  outline: 2px solid #fff5c1;
+  outline-offset: 2px;
 }
 @media (max-width: 700px) {
   .management {

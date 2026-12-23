@@ -1,7 +1,7 @@
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
-import { gate, fighters, waves, stepMs } from "../content/rules";
+import { bossWave, gate, fighters, waves, stepMs } from "../content/rules";
 import { tick, type State, type Unit } from "../core/game";
 import { point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
@@ -264,7 +264,8 @@ export class MapScene extends Phaser.Scene {
           Math.sin(time / 116 + i) * 2,
       );
       image(String(u.id), ally ? u.crop : "enemy", x, y);
-      if (!ally && s.wave === 10) this.sprites.get(String(u.id))?.setScale(1.7);
+      if (!ally && bossWave(s.wave))
+        this.sprites.get(String(u.id))?.setScale(1.7);
       bar(
         x,
         y - 19,
