@@ -96,6 +96,9 @@ const snapshot = () =>
           ])
       : null,
     s.money,
+    s.stats.discovered,
+    s.stats.produced,
+    s.stats.kills,
     s.revision,
     s.stock,
     s.drops.length,
@@ -447,6 +450,7 @@ function App() {
                   s={s}
                   send={send}
                   place={startBuilding}
+                  portrait={(kind) => scene.portrait(kind)}
                   go={(place) => {
                     if (place === "reserve") startBuilding();
                     else {

@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import { command, initial } from "../src/core/game";
+import { encode } from "../src/persistence/save";
 for (const mobile of [false, true]) {
   test.describe(mobile ? "スマホ" : "PC", () => {
     test.use({
@@ -93,6 +95,48 @@ for (const mobile of [false, true]) {
       await tap();
       await expect(gold).toHaveText("73 G");
       await expect(page.locator("footer")).toContainText("戦闘中");
+
+      const press = async (name: string) =>
+        mobile ? button(name).tap() : button(name).click();
+      await press("経営");
+      await press("統計");
+      const totals = page.getByRole("region", { name: "累計の統計" });
+      await expect(totals).toContainText("生産1 体");
+      const fillsPanel = async (card: typeof totals) =>
+        card.evaluate(
+          (el) => el.clientWidth >= el.parentElement!.clientWidth - 4,
+        );
+      expect(await fillsPanel(totals)).toBe(true);
+      const breakdown = totals.getByText("収支の内訳");
+      if (mobile) await breakdown.tap();
+      else await breakdown.click();
+      await expect(totals.getByText("初攻略報酬").locator("..")).toContainText(
+        "10 G",
+      );
+      await expect(totals.getByText("種・稚体").locator("..")).toContainText(
+        "2 G",
+      );
+      await page.screenshot({
+        path: test.info().outputPath("economy-stats.png"),
+      });
+      await press("図鑑");
+      const slimeEntry = page.getByRole("article", {
+        name: "スライム",
+        exact: true,
+      });
+      await expect(slimeEntry).toContainText("発見済み");
+      expect(await fillsPanel(slimeEntry)).toBe(true);
+      await expect(slimeEntry.locator("img")).toHaveAttribute(
+        "src",
+        /^data:image\/png/,
+      );
+      const koi = page.getByRole("article", { name: "紅蓮鯉" });
+      await expect(koi).toContainText("未解放");
+      if (mobile) await koi.locator("summary").tap();
+      else await koi.locator("summary").click();
+      await expect(koi.getByText("出現率 12%", { exact: false })).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("bestiary.png") });
+      await press("閉じる");
       if (mobile) {
         await page.setViewportSize({ width: 844, height: 390 });
         await expect
@@ -942,4 +986,53 @@ test("農場の施設強化と時代研究で外観が更新される", async ({
   await page.reload();
   await expect.poll(roof).toBe(future);
   await page.close();
+});
+
+test("離席ワーカーで収穫したモンスターと統計がスマホで再読込後も一致する", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 360, height: 740 },
+  });
+  const s = initial();
+  s.money = "100";
+  expect(command(s, { type: "away", wave: 0 })).toBe("");
+  expect(command(s, { type: "hire", job: "harvest" })).toBe("");
+  expect(command(s, { type: "plant", index: 0 })).toBe("");
+  expect(command(s, { type: "water", index: 0 })).toBe("");
+  await page.addInitScript(
+    (raw) => {
+      const key = "sprout-legion.save";
+      if (!localStorage.getItem(key)) localStorage.setItem(key, raw);
+    },
+    encode(s, Date.now() - 120000),
+  );
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  for (let round = 0; round < 2; round++) {
+    await tap("経営");
+    await tap("図鑑");
+    const entry = page.getByRole("article", { name: "スライム", exact: true });
+    await expect(entry).toContainText("発見済み");
+    await entry.locator("summary").tap();
+    await expect(entry.getByText("生産 1 体", { exact: false })).toBeVisible();
+    await tap("統計");
+    const totals = page.getByRole("region", { name: "累計の統計" });
+    await expect(
+      totals.getByText("生産", { exact: true }).locator(".."),
+    ).toContainText("1 体");
+    await totals.getByText("収支の内訳").tap();
+    await expect(
+      totals.getByText("雇用", { exact: true }).locator(".."),
+    ).toContainText("50 G");
+    await expect(totals.getByText("種・稚体").locator("..")).toContainText(
+      "1 G",
+    );
+    await expect(page.getByRole("region", { name: "稼働状況" })).toContainText(
+      "収穫係",
+    );
+    if (round === 0) await page.reload();
+  }
 });

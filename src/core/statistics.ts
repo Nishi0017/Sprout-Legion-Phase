@@ -1,0 +1,117 @@
+import Decimal from "break_eternity.js";
+import { stepMs, type Species } from "../content/rules";
+import type { State } from "./game";
+
+export const incomeKinds = ["bounty", "bonus", "sale"] as const;
+export const expenseKinds = [
+  "seed",
+  "hire",
+  "research",
+  "construction",
+  "land",
+] as const;
+type IncomeKind = (typeof incomeKinds)[number];
+type ExpenseKind = (typeof expenseKinds)[number];
+export type FundKind = IncomeKind | ExpenseKind;
+
+export const recentSeconds = 60;
+export type Activity = {
+  second: number;
+  income: string;
+  expense: string;
+  produced: number;
+  kills: number;
+};
+export type Statistics = {
+  startedAt: number | null;
+  income: Record<IncomeKind, string>;
+  expense: Record<ExpenseKind, string>;
+  discovered: Species[];
+  produced: Partial<Record<Species, number>>;
+  kills: Partial<Record<Species, number>>;
+  recent: Activity[];
+};
+
+export const secondAt = (clock: number) => Math.floor((clock * stepMs) / 1000);
+
+export function statistics(startedAt: number | null = null): Statistics {
+  return {
+    startedAt,
+    income: { bounty: "0", bonus: "0", sale: "0" },
+    expense: {
+      seed: "0",
+      hire: "0",
+      research: "0",
+      construction: "0",
+      land: "0",
+    },
+    discovered: [],
+    produced: {},
+    kills: {},
+    recent: [],
+  };
+}
+
+function period(second: number): Activity {
+  return { second, income: "0", expense: "0", produced: 0, kills: 0 };
+}
+
+function current(s: State) {
+  const second = secondAt(s.clock);
+  const entries = s.stats.recent;
+  const last = entries.at(-1);
+  if (last?.second === second) return last;
+  while (entries.length && entries[0].second <= second - recentSeconds)
+    entries.shift();
+  const entry = period(second);
+  entries.push(entry);
+  return entry;
+}
+
+export function funds(s: State, kind: FundKind, amount: number) {
+  if (!amount) return;
+  const entry = current(s);
+  const balance = new Decimal(s.money);
+  if (kind === "bounty" || kind === "bonus" || kind === "sale") {
+    s.money = balance.add(amount).toString();
+    s.stats.income[kind] = new Decimal(s.stats.income[kind])
+      .add(amount)
+      .toString();
+    entry.income = new Decimal(entry.income).add(amount).toString();
+  } else {
+    s.money = balance.sub(amount).toString();
+    s.stats.expense[kind] = new Decimal(s.stats.expense[kind])
+      .add(amount)
+      .toString();
+    entry.expense = new Decimal(entry.expense).add(amount).toString();
+  }
+}
+
+export function discover(s: State, species: Species) {
+  if (!s.stats.discovered.includes(species)) s.stats.discovered.push(species);
+}
+
+export function recordProduction(s: State, species: Species, amount = 1) {
+  discover(s, species);
+  s.stats.produced[species] = (s.stats.produced[species] ?? 0) + amount;
+  current(s).produced += amount;
+}
+
+export function recordKill(s: State, species: Species) {
+  discover(s, species);
+  s.stats.kills[species] = (s.stats.kills[species] ?? 0) + 1;
+  current(s).kills++;
+}
+
+export function recentActivity(s: State) {
+  const second = secondAt(s.clock);
+  const result = period(second);
+  for (const item of s.stats.recent) {
+    if (item.second <= second - recentSeconds) continue;
+    result.income = new Decimal(result.income).add(item.income).toString();
+    result.expense = new Decimal(result.expense).add(item.expense).toString();
+    result.produced += item.produced;
+    result.kills += item.kills;
+  }
+  return result;
+}

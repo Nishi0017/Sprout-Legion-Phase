@@ -1,4 +1,5 @@
 import { missingAmount, type Requirement } from "./requirements";
+import { funds, recordProduction } from "./statistics";
 import Decimal from "break_eternity.js";
 import {
   labRules as rules,
@@ -34,11 +35,9 @@ export function advanceLab(s: State) {
     l.progress = 0;
     l.points++;
   }
-  if (l.left) l.left--;
+  if (l.left && --l.left === 0 && l.product) recordProduction(s, l.product);
   if (l.auto && s.stock > rules.keep) {
-    s.money = new Decimal(s.money)
-      .add((s.stock - rules.keep) * economy.sale)
-      .toString();
+    funds(s, "sale", (s.stock - rules.keep) * economy.sale);
     s.stock = rules.keep;
   }
 }
@@ -79,7 +78,7 @@ export function operate(s: State, k: LabAction["task"]) {
     const money = new Decimal(s.money);
     if (l.scientist || money.lt(rules.hire))
       return "雇用済み、または資金不足です";
-    s.money = money.sub(rules.hire).toString();
+    funds(s, "hire", rules.hire);
     l.scientist = true;
   } else if (k === "study") {
     const cost = research[l.era];

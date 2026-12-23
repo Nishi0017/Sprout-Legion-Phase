@@ -5,6 +5,7 @@ import {
   type Drop,
   type Position,
 } from "./drops";
+import { funds } from "./statistics";
 import { lab } from "./life";
 import { batch, type Batch } from "./village";
 import { special } from "../content/rules";
@@ -167,7 +168,7 @@ export function manage(s: State, a: Management): string {
     if (s.collector) return "回収係は雇用済みです";
     if (residents(s) >= beds(s)) return "住宅が満員です";
     if (money.lt(rule.collectorCost)) return "雇用資金が不足しています";
-    s.money = money.sub(rule.collectorCost).toString();
+    funds(s, "hire", rule.collectorCost);
     s.collector = true;
     return "";
   }
@@ -178,7 +179,7 @@ export function manage(s: State, a: Management): string {
   if (a.type === "sell") {
     const qty = s.stock;
     if (!qty) return "売却できる素材がありません";
-    s.money = money.add(qty * rule.sale).toString();
+    funds(s, "sale", qty * rule.sale);
     s.stock = 0;
     return "";
   }
@@ -187,7 +188,7 @@ export function manage(s: State, a: Management): string {
       return "研究上限です";
     const cost = upgradeCost(s, a.key);
     if (money.lt(cost)) return "研究資金が不足しています";
-    s.money = money.sub(cost).toString();
+    funds(s, "research", cost);
     s[a.key]++;
     return "";
   }
@@ -294,7 +295,7 @@ function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
   const error = layout(next);
   if (error) return error;
   if (commit) {
-    next.money = money.sub(cost).toString();
+    funds(next, a.type === "land" ? "land" : "construction", cost);
     Object.assign(s, next);
   }
   return "";

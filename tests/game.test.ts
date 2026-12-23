@@ -664,6 +664,8 @@ it("池の稚体・餌は一度だけ消費し、供給後は養殖員が再開"
   run(s, 212);
   expect(s.units.map((u) => u.crop)).toEqual(["turtle", "turtle"]);
   expect(s.feed).toBe(2);
+  expect(s.stats.produced.turtle).toBe(2);
+  expect(s.stats.expense.seed).toBe("4");
 });
 it("釣りは中断・再開で抽選が変化せず、希少種・通常種を再現", () => {
   const s = villageGame("pier");
@@ -777,6 +779,8 @@ it("召喚で最後の取り置きを守り、素材を一度だけ消費し、�
   expect(task(copy, "collect")).toBeTruthy();
   expect(copy.units.map((u) => u.crop)).toEqual(["fairy"]);
   expect(copy.result).toBe("fight");
+  expect(copy.stats.produced).toEqual({ slime: 2, fairy: 1 });
+  expect(copy.stats.discovered).toEqual(["slime", "fairy"]);
   expect(copy.souls.fairy).toBe(0);
 });
 it("加工・培養・上位召喚の収支と自動売却の残量", () => {
@@ -807,6 +811,7 @@ it("加工・培養・上位召喚の収支と自動売却の残量", () => {
   run(s, 2);
   expect(s.stock).toBe(10);
   expect(Number(s.money)).toBe(gold + 15 * economy.sale);
+  expect(s.stats.income.sale).toBe(String(15 * economy.sale));
 });
 it("精霊は最大HPまで回復、支援と弱体は重複しない", () => {
   const s = labGame();
@@ -1057,4 +1062,104 @@ it("レシピの不足数に予備個体を含め、必要数が揃うと予備�
   expect(task(s, recipe)).toBe("");
   expect(s.held).toHaveLength(1);
   expect(s.souls.slime).toBe(0);
+});
+
+import { recentActivity } from "../src/core/statistics";
+
+it("統計は初勝利の収支・収穫・討伐を記録し、直近60秒の外では累計だけを維持する", () => {
+  const s = initial();
+  grow(s);
+  expect(command(s, { type: "plant", index: 0 })).toBeTruthy();
+  expect(harvest(s)).toBe("");
+  expect(harvest(s)).toBeTruthy();
+  finishBattle(s);
+  expect(s.money).toBe("74");
+  expect(s.stats.discovered).toEqual(["slime"]);
+  expect(s.stats.produced).toEqual({ slime: 1 });
+  expect(s.stats.kills).toEqual({ slime: 3 });
+  expect(s.stats.income).toEqual({ bounty: "15", bonus: "10", sale: "0" });
+  expect(s.stats.expense.seed).toBe("1");
+  expect(recentActivity(s)).toMatchObject({
+    income: "25",
+    expense: "1",
+    produced: 1,
+    kills: 3,
+  });
+  for (let i = 0; i < 600; i++) tick(s, true);
+  expect(recentActivity(s)).toMatchObject({
+    income: "0",
+    expense: "0",
+    produced: 0,
+    kills: 0,
+  });
+  expect(decode(encode(s, 0)).state.stats).toEqual(s.stats);
+});
+
+it("建設プレビューと拒否された操作は統計を変更せず、取引成立時だけ分類する", () => {
+  const s = initial();
+  s.money = "1500";
+  expect(placementError(s, { type: "build", tile: 18, kind: "bed" })).toBe("");
+  expect(s.stats.expense.construction).toBe("0");
+  for (const action of [
+    { type: "hireCollector" },
+    { type: "build", tile: 18, kind: "bed" },
+    { type: "land" },
+    { type: "upgrade", key: "power" },
+  ] as const)
+    expect(command(s, action)).toBe("");
+  expect(command(s, { type: "build", tile: 18, kind: "bed" })).toBeTruthy();
+  s.stock = 3;
+  expect(command(s, { type: "sell" })).toBe("");
+  expect(command(s, { type: "sell" })).toBeTruthy();
+  expect(s.stats.expense).toEqual({
+    seed: "0",
+    hire: "40",
+    research: "100",
+    construction: "60",
+    land: "500",
+  });
+  expect(s.stats.income.sale).toBe("6");
+  expect(s.money).toBe("806");
+});
+
+it("統計のない旧セーブは現存する仲間・魂を発見済みにして累計をゼロから始める", () => {
+  const s = initial();
+  expect(
+    command(s, { type: "reserve", index: 0, crop: "slime", count: 1 }),
+  ).toBe("");
+  grow(s);
+  expect(harvest(s)).toBe("");
+  s.souls.mash = 1;
+  const legacy = JSON.parse(encode(s, 0));
+  delete legacy.state.stats;
+  const { state: copy } = decode(JSON.stringify(legacy));
+  expect(copy.money).toBe(s.money);
+  expect(copy.stats.startedAt).toBe(s.clock);
+  expect(copy.stats.discovered).toEqual(["slime", "mash"]);
+  expect(copy.stats.produced).toEqual({});
+  expect(copy.stats.expense.seed).toBe("0");
+  expect(
+    command(copy, { type: "reserve", index: 0, crop: "slime", count: 0 }),
+  ).toBe("");
+  expect(copy.stats.produced).toEqual({});
+  expect(decode(encode(copy, 0)).state.stats).toEqual(copy.stats);
+});
+
+it("離席中の生産・討伐・収支を復帰時に保存し、同じ離席期間を重複計上しない", () => {
+  const s = staffed();
+  s.best = 1;
+  expect(command(s, { type: "away", wave: 1 })).toBe("");
+  const result = resume(decode(encode(s, 0)), 120000);
+  const after = result.save.state;
+  expect(after.stats.produced.slime).toBeGreaterThan(0);
+  expect(after.stats.kills.slime).toBeGreaterThan(0);
+  expect(after.stats.income.bonus).toBe("0");
+  expect(
+    Number(after.stats.income.bounty) - Number(after.stats.expense.seed),
+  ).toBe(result.gold);
+  expect(Number(after.money) - Number(s.money)).toBe(result.gold);
+  const restored = decode(encode(after, 120000));
+  expect(resume(restored, 120000).steps).toBe(0);
+  expect(restored.state.stats).toEqual(after.stats);
+  expect(restored.state.stats.recent.length).toBeLessThanOrEqual(60);
 });

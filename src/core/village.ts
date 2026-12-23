@@ -6,6 +6,7 @@ import {
   creatures,
   farm,
 } from "../content/rules";
+import { funds, recordProduction } from "./statistics";
 import { holdLimit, active, dispatch, point, type Structure } from "./estate";
 import { missingAmount, type Requirement } from "./requirements";
 import type { State, Unit } from "./game";
@@ -105,7 +106,7 @@ export function produce(s: State, b: Structure) {
     p.parent = s.held.splice(index, 1)[0];
   } else if (b.kind === "pond" && !p.fry) {
     p.fry = capacity(b);
-    s.money = String(Number(s.money) - rules.fryCost * p.fry);
+    funds(s, "seed", rules.fryCost * p.fry);
   } else if (special(b.kind)) {
     if (b.kind === "pier") s.gear--;
     else s.feed -= p.fry || 1;
@@ -127,6 +128,7 @@ export function growVillage(s: State) {
       s.seed = (Math.imul(s.seed, 1664525) + 1013904223) >>> 0;
       p.ready.push(s.seed / 4294967296 < rules.rare / 100 ? "koi" : "fin");
     }
+    for (const species of p.ready) recordProduction(s, species);
   }
 }
 export function villageCommand(s: State, a: VillageAction) {
@@ -141,7 +143,7 @@ export function villageCommand(s: State, a: VillageAction) {
       return "研究対象を確認してください";
     const cost = methods[a.method].research;
     if (Number(s.money) < cost) return "研究資金不足";
-    s.money = String(Number(s.money) - cost);
+    funds(s, "research", cost);
     s.studies.push(a.method);
     return "";
   }

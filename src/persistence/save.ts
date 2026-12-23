@@ -1,3 +1,11 @@
+import {
+  discover,
+  expenseKinds,
+  incomeKinds,
+  recentSeconds,
+  secondAt,
+  statistics,
+} from "../core/statistics";
 import { groundMaterials } from "../core/drops";
 import { modes } from "../core/tutorial";
 import { lab } from "../core/life";
@@ -26,6 +34,7 @@ import { active, layout } from "../core/estate";
 import { nextBattle, type State } from "../core/game";
 const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
+const species = z.enum(Object.keys(fighters) as Species[]);
 const counts = z.record(crop, int);
 const fieldPosition = {
   x: z.number().min(0).max(24),
@@ -33,7 +42,7 @@ const fieldPosition = {
 };
 const unit = z.object({
   id: int.positive(),
-  crop: z.enum(Object.keys(fighters) as Species[]),
+  crop: species,
   home: int.optional(),
   hp: int.positive(),
   x: z.number().min(0).max(24),
@@ -42,7 +51,28 @@ const unit = z.object({
   hit: int,
 });
 const moving = { tile: int, next: int, progress: int };
+const total = z.string().regex(/^\d+(?:\.\d+)?(?:e\+?\d+)?$/);
+const statsSchema = z.object({
+  startedAt: int.nullable(),
+  income: z.record(z.enum(incomeKinds), total),
+  expense: z.record(z.enum(expenseKinds), total),
+  discovered: z.array(species).max(species.options.length),
+  produced: z.partialRecord(species, int),
+  kills: z.partialRecord(species, int),
+  recent: z
+    .array(
+      z.object({
+        second: int,
+        income: total,
+        expense: total,
+        produced: int,
+        kills: int,
+      }),
+    )
+    .max(recentSeconds),
+});
 const state = z.object({
+  stats: statsSchema.optional(),
   tutorial: z.enum(modes).default("skip"),
   money: z
     .string()
@@ -62,7 +92,7 @@ const state = z.object({
       z.object({
         ...fieldPosition,
         id: int.positive(),
-        soul: z.enum(Object.keys(fighters) as Species[]).nullable(),
+        soul: species.nullable(),
         expires: int,
       }),
     )
@@ -184,7 +214,8 @@ export function decode(raw: string): Save {
       state,
     })
     .parse(JSON.parse(raw));
-  const { loot, ...s } = data.state;
+  const { loot, stats, ...saved } = data.state;
+  const s: State = { ...saved, stats: stats ?? statistics(saved.clock) };
   const ids = [
     ...s.sites.flatMap((b) => (b.batch?.parent ? [b.batch.parent] : [])),
     ...s.workers,
@@ -200,6 +231,14 @@ export function decode(raw: string): Save {
   );
   const unique = (values: number[]) => new Set(values).size === values.length;
   if (
+    (s.stats.startedAt !== null && s.stats.startedAt > s.clock) ||
+    new Set(s.stats.discovered).size !== s.stats.discovered.length ||
+    s.stats.recent.some(
+      (item, i, items) =>
+        item.second < secondAt(s.stats.startedAt ?? 0) ||
+        item.second > secondAt(s.clock) ||
+        (i > 0 && item.second <= items[i - 1].second),
+    ) ||
     (!s.advanced && s.lab.scientist) ||
     (!s.lab.scientist && (s.lab.era || s.lab.points || s.lab.progress)) ||
     (s.lab.era < 2 && (s.lab.auto || s.lab.parts)) ||
@@ -298,6 +337,18 @@ export function decode(raw: string): Save {
       soul: null,
       expires: s.clock + economy.dropTicks,
     });
+  }
+  if (!stats) {
+    for (const ally of [...s.units, ...s.held, ...s.queue])
+      discover(s, ally.crop);
+    for (const { batch } of s.sites) {
+      if (!batch) continue;
+      if (batch.parent) discover(s, batch.parent.crop);
+      for (const ready of batch.ready) discover(s, ready);
+    }
+    for (const kind of species.options) if (s.souls[kind]) discover(s, kind);
+    for (const { soul } of s.drops) if (soul) discover(s, soul);
+    if (s.lab.product && !s.lab.left) discover(s, s.lab.product);
   }
   return { version: 3, savedAt: data.savedAt, state: s };
 }

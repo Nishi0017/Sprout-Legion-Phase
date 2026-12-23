@@ -1,3 +1,10 @@
+import {
+  funds,
+  recordKill,
+  recordProduction,
+  statistics,
+  type Statistics,
+} from "./statistics";
 import type { BattleListener } from "./battleEvents";
 import { collect, drop, groundMaterials } from "./drops";
 import type { Tutorial } from "./tutorial";
@@ -76,6 +83,7 @@ export type State = ReturnType<typeof village> &
     awayWave: number;
     lastCleared: number;
     money: string;
+    stats: Statistics;
     workers: Worker[];
     blocked: number[];
     unlocked: Crop[];
@@ -103,6 +111,7 @@ export function initial(): State {
     awayWave: -1,
     lastCleared: 0,
     money: String(farm.gold),
+    stats: statistics(),
     workers: [],
     blocked: [33, 14, ...plots.map(([x, y]) => y * 8 + x)],
     unlocked: ["slime"],
@@ -217,7 +226,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
     if (residents(s) >= beds(s)) return "住宅が満員です";
     const price = hireCost(s, a.job);
     if (new Decimal(s.money).lt(price)) return "雇用資金が不足しています";
-    s.money = new Decimal(s.money).sub(price).toString();
+    funds(s, "hire", price);
     if (s.best && s.tutorial !== "skip") s.tutorial = "done";
     s.workers.push({
       job: a.job,
@@ -244,7 +253,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       return "研究対象が無効です";
     const price = crops[a.crop].research;
     if (new Decimal(s.money).lt(price)) return "研究資金が不足しています";
-    s.money = new Decimal(s.money).sub(price).toString();
+    funds(s, "research", price);
     s.unlocked.push(a.crop);
     return "";
   }
@@ -326,7 +335,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       s.preparing = false;
     } else if (!emergency && money.lt(crops[kind].price))
       return "資金不足です。育成・出撃を進めましょう";
-    else if (!emergency) s.money = money.sub(crops[kind].price).toString();
+    else if (!emergency) funds(s, "seed", crops[kind].price);
     p.emergency = money.lt(farm.price);
     p.crop = kind;
     p.stage = "seed";
@@ -345,6 +354,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       crop: p.crop,
       home: p.tile,
     };
+    recordProduction(s, p.crop);
     if (wants(s, a.index)) s.held.push(u);
     else {
       dispatch(s, u);
@@ -357,8 +367,8 @@ export function command(s: State, a: Action, farmOnly = false): string {
   for (const w of s.workers) if (w.target === a.index) release(w);
   return "";
 }
-function gain(s: State, n: number, message: string) {
-  s.money = new Decimal(s.money).add(n).toString();
+function gain(s: State, kind: "bounty" | "bonus", n: number, message: string) {
+  funds(s, kind, n);
   s.notice = message + " ＋" + n + " G";
   s.noticeUntil = s.clock + 20;
 }
@@ -486,7 +496,8 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
       u.cool = stats.interval;
       if (!e.hp) {
         drop(s, e, null);
-        gain(s, def.bounty, "討伐");
+        recordKill(s, u.crop);
+        gain(s, "bounty", def.bounty, "討伐");
       }
       show?.({
         kind: "damage",
@@ -567,7 +578,7 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
     const first = s.wave > s.best;
     if (first) {
       s.best = s.wave;
-      gain(s, def.bonus, "初攻略");
+      gain(s, "bonus", def.bonus, "初攻略");
     }
     s.restart = nextBattle(s) ? waveDelay : 0;
     show?.({

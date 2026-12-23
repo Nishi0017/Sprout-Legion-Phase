@@ -2,7 +2,7 @@ import { FarmMotion } from "./farmMotion";
 import { landscapeAge, landscapeTheme } from "./landscape";
 import { BattleEffects } from "./battleEffects";
 import type { Victory } from "../core/battleEvents";
-import { economy, type Building } from "../content/rules";
+import { economy, type Building, type Species } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
@@ -20,6 +20,17 @@ type ConstructionView = {
 };
 
 export class MapScene extends Phaser.Scene {
+  private portraits = new Map<Species, string>();
+  portrait(kind: Species) {
+    const cached = this.portraits.get(kind);
+    if (cached) return cached;
+    if (!this.textures?.exists(kind)) return undefined;
+    const canvas = this.textures.get(kind).getSourceImage();
+    if (!(canvas instanceof HTMLCanvasElement)) return undefined;
+    const image = canvas.toDataURL();
+    this.portraits.set(kind, image);
+    return image;
+  }
   private artworkRevision = -1;
   private artworkAge = -1;
   private farmMotion!: FarmMotion;

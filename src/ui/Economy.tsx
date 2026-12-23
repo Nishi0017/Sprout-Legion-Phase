@@ -1,3 +1,5 @@
+import { Bestiary } from "./Bestiary";
+import { EconomyStats } from "./EconomyStats";
 import { labRules, processing } from "../content/life";
 import { collectionFull, groundMaterials } from "../core/drops";
 import { Requirements, type Travel } from "./Requirements";
@@ -26,11 +28,13 @@ export function Economy({
   send,
   go,
   place,
+  portrait,
 }: {
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
   go: Travel;
   place: (method: Method) => void;
+  portrait: (kind: Species) => string | undefined;
 }) {
   const [tab, choose] = useState("在庫");
   const [showLab, setShowLab] = useState(false);
@@ -39,7 +43,7 @@ export function Economy({
     <>
       <h2>経営　{s.money} G</h2>
       <div className="economy-navigation" role="group" aria-label="経営の操作">
-        {["在庫", "研究", "里"].map((name) => (
+        {["在庫", "研究", "里", "図鑑", "統計"].map((name) => (
           <button
             key={name}
             aria-pressed={tab === name}
@@ -52,6 +56,8 @@ export function Economy({
           </button>
         ))}
       </div>
+      {tab === "図鑑" && <Bestiary s={s} portrait={portrait} />}
+      {tab === "統計" && <EconomyStats s={s} />}
       {tab === "里" && (
         <Village s={s} send={send} go={go} place={place} showLab={showLab} />
       )}
