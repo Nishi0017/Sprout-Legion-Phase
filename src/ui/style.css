@@ -659,3 +659,72 @@ button:focus-visible {
     grid-column: span 2;
   }
 }
+
+.battle-reward {
+  margin-top: 6px;
+  border: 1px solid #a87e3d;
+  border-radius: 10px;
+  background: #233c44;
+  color: #fff1cb;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.reward-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.reward-title b {
+  font-size: 16px;
+}
+.reward-title span,
+.repeat-reward b {
+  margin-left: 8px;
+  color: #ffdc83;
+}
+.reward-title button {
+  min-width: 44px;
+  height: 44px;
+  background: #354c55;
+  box-shadow: none;
+}
+.battle-reward dl {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 22px;
+  row-gap: 4px;
+  margin: 0 0 4px;
+}
+.battle-reward dl div {
+  display: flex;
+  gap: 8px;
+}
+.battle-reward dt {
+  color: #b9d2da;
+}
+.battle-reward dd {
+  margin: 0;
+}
+.repeat-reward {
+  border-color: #476365;
+}
+.boss-health {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  color: #ffcfb6;
+  font-size: 12px;
+}
+.boss-health progress {
+  flex: 1;
+  width: 0;
+  height: 10px;
+  accent-color: #eb716e;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .battle-reward {
+    grid-column: span 2;
+  }
+}

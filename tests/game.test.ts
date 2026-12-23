@@ -934,3 +934,56 @@ it("回収係の積載は最初1個で、研究が次の運搬にも反映され
   run(s, 85);
   expect(s.stock + s.cart.load).toBe(3);
 });
+
+import type { BattleEvent } from "../src/core/battleEvents";
+
+it("戦闘演出の有無で状態が一致し、初攻略と周回の報酬内訳を区別する", () => {
+  const silent = initial();
+  grow(silent);
+  harvest(silent);
+  const shown = structuredClone(silent);
+  const events: BattleEvent[] = [];
+  for (let step = 0; step < 400 && shown.result === "fight"; step++) {
+    tick(silent);
+    tick(shown, false, (event) => events.push(event));
+  }
+  expect(shown).toEqual(silent);
+  expect(shown.money).toBe("74");
+  expect(
+    events.filter((e) => e.kind === "damage" && e.gold === 5),
+  ).toHaveLength(3);
+  expect(events.at(-1)).toEqual({
+    kind: "victory",
+    wave: 1,
+    first: true,
+    defeated: 3,
+    bounty: 15,
+    bonus: 10,
+  });
+
+  expect(command(shown, { type: "wave", wave: 1 })).toBe("");
+  shown.units[0].hp = 12;
+  const healer = {
+    ...shown.units[0],
+    id: shown.nextId++,
+    crop: "fairy" as const,
+    cool: 0,
+  };
+  shown.units[0].hp = 11;
+  shown.units.push(healer);
+  const start = events.length;
+  for (let step = 0; step < 400 && shown.result === "fight"; step++)
+    tick(shown, false, (event) => events.push(event));
+  expect(events.slice(start)).toContainEqual(
+    expect.objectContaining({ kind: "heal", amount: 1 }),
+  );
+  expect(events.at(-1)).toEqual({
+    kind: "victory",
+    wave: 1,
+    first: false,
+    defeated: 3,
+    bounty: 15,
+    bonus: 0,
+  });
+  expect(shown.money).toBe("89");
+});

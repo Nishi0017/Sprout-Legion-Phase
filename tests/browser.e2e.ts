@@ -21,8 +21,16 @@ for (const mobile of [false, true]) {
       const zoom = box.height / 256;
       const x = box.x + (mobile ? box.width / 2 - 16 * zoom : 112 * zoom);
       const y = box.y + 112 * zoom;
-      const tap = () =>
-        mobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+      const tap = async () => {
+        const current = (await canvas.boundingBox())!;
+        const scale = current.height / 256;
+        const targetX =
+          current.x + (mobile ? current.width / 2 - 16 * scale : 112 * scale);
+        const targetY = current.y + 112 * scale;
+        return mobile
+          ? page.touchscreen.tap(targetX, targetY)
+          : page.mouse.click(targetX, targetY);
+      };
       const view = () =>
         canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL());
       const before = await view();
@@ -72,6 +80,13 @@ for (const mobile of [false, true]) {
       await expect(page.locator("footer")).toContainText("移動 0");
       await page.screenshot({ path: test.info().outputPath("battle.png") });
       await expect(gold).toHaveText("74 G", { timeout: 22000 });
+      const reward = page.getByRole("region", { name: "初攻略の報酬" });
+      await expect(reward).toContainText("＋25 G");
+      await expect(reward).toContainText("討伐 3体＋15 G");
+      await expect(reward).toContainText("初攻略ボーナス＋10 G");
+      await page.screenshot({
+        path: test.info().outputPath("first-clear.png"),
+      });
       await expect(page.locator(".waveLabel")).toHaveText("Wave 1-2");
       await button("農場").click();
       await button("種まき").click();
@@ -230,7 +245,6 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await tap("在庫");
   await expect(page.locator("strong")).toHaveText("54 G", { timeout: 25000 });
   await tap("閉じる");
-  await tap("Wave 1-2 の準備");
   await tap("雇用 0/3");
   await tap("回収係を雇用 40 G");
   await expect(
@@ -716,4 +730,43 @@ test("スマホで空き地を含む栽培指定、種類切替、畑の表示�
   await expect(page.locator(".crop-edit-map")).toHaveCount(0);
   await expect(picker).toHaveCount(0);
   await page.close();
+});
+
+test("攻略済みWaveは短い報酬通知を出してそのまま自動周回", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.locator("canvas").waitFor();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save",
+      data = JSON.parse(localStorage.getItem(key)!);
+    const s = data.state;
+    Object.assign(s, {
+      best: 1,
+      awayWave: 0,
+      repeat: true,
+      result: "fight",
+      tutorial: "skip",
+      money: "50",
+    });
+    s.units = [
+      { id: s.nextId++, crop: "slime", x: 9, y: 4, hp: 12, cool: 8, hit: 0 },
+    ];
+    // Two foes from this encounter have already been defeated.
+    s.money = "60";
+    s.enemies = [
+      { id: s.nextId++, crop: "slime", x: 10, y: 4, hp: 1, cool: 12, hit: 0 },
+    ];
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  await expect(page.locator(".repeat-reward")).toContainText(
+    "Wave 1-1 勝利 ＋15 G",
+  );
+  await expect(page.locator("header strong")).toHaveText("65 G");
+  await expect(page.getByRole("region", { name: "初攻略の報酬" })).toHaveCount(
+    0,
+  );
+  await expect(page.locator(".repeat-reward")).toHaveCount(0);
+  await expect(page.locator("footer")).toContainText("戦闘中");
 });

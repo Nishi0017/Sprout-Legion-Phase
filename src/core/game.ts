@@ -1,3 +1,4 @@
+import type { BattleListener } from "./battleEvents";
 import { collect, drop, groundMaterials } from "./drops";
 import type { Tutorial } from "./tutorial";
 import { advanceLab, operate, type LabAction } from "./life";
@@ -360,9 +361,14 @@ function gain(s: State, n: number, message: string) {
   s.notice = message + " ＋" + n + " G";
   s.noticeUntil = s.clock + 20;
 }
+function battlePoint({ id, x, y }: { id?: number; x: number; y: number }) {
+  return { id, x, y };
+}
 function hit(u: Unit, damage: number) {
+  const before = u.hp;
   u.hp = Math.max(0, u.hp - damage);
   u.hit = 3;
+  return before - u.hp;
 }
 function walk(u: Unit, x: number, y: number, speed: number) {
   const dist = Math.hypot(x - u.x, y - u.y);
@@ -376,7 +382,7 @@ function nearest(from: Unit, targets: Unit[]) {
     .filter((t) => t.hp > 0)
     .sort((a, b) => Math.abs(a.x - from.x) - Math.abs(b.x - from.x))[0];
 }
-export function tick(s: State, farmOnly = false) {
+export function tick(s: State, farmOnly = false, show?: BattleListener) {
   s.clock++;
   if (s.drops.some((item) => item.expires <= s.clock))
     s.drops = s.drops.filter((item) => item.expires > s.clock);
@@ -433,7 +439,14 @@ export function tick(s: State, farmOnly = false) {
         ),
       );
       if (ally) {
+        const before = ally.hp;
         ally.hp = Math.min(fighters[ally.crop].hp, ally.hp + labRules.heal);
+        show?.({
+          kind: "heal",
+          from: battlePoint(u),
+          to: battlePoint(ally),
+          amount: ally.hp - before,
+        });
         u.cool = stats.interval;
         continue;
       }
@@ -448,7 +461,7 @@ export function tick(s: State, farmOnly = false) {
     if (Math.abs(e.x - u.x) > stats.range)
       walk(u, Math.max(gate.x, Math.min(e.x, limit)), gate.y, stats.speed);
     else if (!u.cool) {
-      hit(
+      const damage = hit(
         e,
         Math.max(
           1,
@@ -459,8 +472,19 @@ export function tick(s: State, farmOnly = false) {
         ),
       );
       u.cool = stats.interval;
-      if (!e.hp) drop(s, e, null);
-      if (!e.hp) gain(s, def.bounty, "討伐");
+      if (!e.hp) {
+        drop(s, e, null);
+        gain(s, def.bounty, "討伐");
+      }
+      show?.({
+        kind: "damage",
+        from: battlePoint(u),
+        to: battlePoint(e),
+        amount: damage,
+        ranged: stats.range > 1,
+        defeated: !e.hp,
+        gold: !e.hp ? def.bounty : undefined,
+      });
     }
   }
   if (s.result !== "fight") return;
@@ -480,7 +504,7 @@ export function tick(s: State, farmOnly = false) {
     if (Math.abs(e.x - x) > foe.range) walk(e, x, gate.y, foe.speed);
     else if (!e.cool) {
       if (target) {
-        hit(
+        const damage = hit(
           target,
           Math.max(
             1,
@@ -494,7 +518,24 @@ export function tick(s: State, farmOnly = false) {
           drop(s, target, target.crop);
           s.fallen++;
         }
-      } else s.gateHP = Math.max(0, s.gateHP - def.damage);
+        show?.({
+          kind: "damage",
+          from: battlePoint(e),
+          to: battlePoint(target),
+          amount: damage,
+          defeated: !target.hp,
+        });
+      } else {
+        const before = s.gateHP;
+        s.gateHP = Math.max(0, s.gateHP - def.damage);
+        if (s.gateHP < before)
+          show?.({
+            kind: "damage",
+            from: battlePoint(e),
+            to: battlePoint(gate),
+            amount: before - s.gateHP,
+          });
+      }
       e.cool = foe.interval;
     }
   }
@@ -511,10 +552,19 @@ export function tick(s: State, farmOnly = false) {
     else if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "won";
     s.lastCleared = s.wave;
-    if (s.wave > s.best) {
+    const first = s.wave > s.best;
+    if (first) {
       s.best = s.wave;
       gain(s, def.bonus, "初攻略");
     }
     s.restart = nextBattle(s) ? waveDelay : 0;
+    show?.({
+      kind: "victory",
+      wave: s.wave,
+      defeated: def.count,
+      bounty: def.count * def.bounty,
+      first,
+      bonus: first ? def.bonus : 0,
+    });
   }
 }

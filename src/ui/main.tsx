@@ -1,10 +1,12 @@
+import { BattleReward } from "./BattleReward";
+import type { Victory } from "../core/battleEvents";
 import { collectionFull } from "../core/drops";
 import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
 import { active, beds } from "../core/estate";
 import { full, nextBattle } from "../core/game";
 import { WaveTrack } from "./WaveTrack";
-import { bossWave, waveLabel, elements } from "../content/rules";
+import { bossWave, waveLabel, elements, waves } from "../content/rules";
 import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
@@ -22,6 +24,12 @@ const tools = { plant: "種まき", water: "水やり", harvest: "収穫" };
 let tool: Tool = "plant",
   message = "",
   until = 0;
+let lastReward: { event: Victory; expires: number } | null = null;
+
+function visibleReward() {
+  return lastReward && s.clock < lastReward.expires ? lastReward.event : null;
+}
+
 function hint() {
   if (s.clock < until) return message;
   if (
@@ -98,6 +106,8 @@ const snapshot = () =>
     s.queue.length,
     s.gateHP,
     s.enemies.length,
+    bossWave(s.wave) ? s.enemies[0]?.hp : null,
+    visibleReward(),
     s.result,
     s.preparing,
     s.repeat,
@@ -131,6 +141,9 @@ const scene = new MapScene(
     if (s.tutorial === "follow") send({ type: "stopFollow" });
   },
   () => session.status === "playing" && !document.hidden,
+  (event) => {
+    lastReward = { event, expires: s.clock + (event.first ? 80 : 22) };
+  },
 );
 function App() {
   const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
@@ -142,6 +155,9 @@ function App() {
     scene.selectBeds((indices) => send({ type: "planBeds", crop, indices }));
   }
   const guide = guidance(s);
+  const reward = visibleReward();
+  const boss =
+    bossWave(s.wave) && s.result === "fight" ? s.enemies[0] : undefined;
   const mark = (target: string) =>
     guide?.target === target ? "suggest" : undefined;
   const plan = s.plots[0].plan;
@@ -160,8 +176,12 @@ function App() {
       }
     };
     session.load();
-    const visibility = () =>
-      document.hidden ? session.hide() : session.wake();
+    const visibility = () => {
+      if (document.hidden) {
+        lastReward = null;
+        session.hide();
+      } else session.wake();
+    };
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", () => session.hide());
     window.addEventListener("pageshow", visibility);
@@ -285,6 +305,15 @@ function App() {
           </button>
         )}
       </aside>
+      {reward && (
+        <BattleReward
+          reward={reward}
+          dismiss={() => {
+            lastReward = null;
+            update();
+          }}
+        />
+      )}
       <footer>
         <section>
           <h2>
@@ -331,6 +360,12 @@ function App() {
               {s.enemies.length}
             </small>
           </h2>
+          {boss && (
+            <label className="boss-health">
+              ボス HP {boss.hp}/{waves[s.wave - 1].hp}
+              <progress value={boss.hp} max={waves[s.wave - 1].hp} />
+            </label>
+          )}
           <WaveTrack s={s} send={send} />
         </section>
       </footer>

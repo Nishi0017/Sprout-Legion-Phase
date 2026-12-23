@@ -1,3 +1,5 @@
+import { BattleEffects } from "./battleEffects";
+import type { Victory } from "../core/battleEvents";
 import { economy } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
@@ -12,6 +14,7 @@ export class MapScene extends Phaser.Scene {
   private revision = 0;
   private timer = 0;
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private effects!: BattleEffects;
   private bars!: Phaser.GameObjects.Graphics;
   private last = new Map<number, [number, number]>();
   private applyBeds: ((indices: number[]) => void) | null = null;
@@ -45,6 +48,7 @@ export class MapScene extends Phaser.Scene {
     private refresh: () => void,
     private cancelFollow: () => void,
     private playing: () => boolean,
+    private victory: (event: Victory) => void,
   ) {
     super("map");
   }
@@ -52,6 +56,7 @@ export class MapScene extends Phaser.Scene {
     artwork(this, this.state);
     this.add.image(0, 0, "ground").setOrigin(0);
     this.bars = this.add.graphics().setDepth(5);
+    this.effects = new BattleEffects(this);
     this.cameras.main.setBounds(0, 0, 768, 768);
     this.focusMap(false, false);
     this.scale.on("resize", () => this.focusMap(false, false));
@@ -184,7 +189,18 @@ export class MapScene extends Phaser.Scene {
       this.last.clear();
       for (const u of [...s.units, ...s.enemies])
         this.last.set(u.id, [u.x, u.y]);
-      tick(s);
+      tick(s, false, (event) => {
+        if (event.kind === "victory") this.victory(event);
+        else
+          this.effects.add(event, time, (point) => {
+            // Units are spread into lanes by the renderer.
+            const sprite = this.sprites.get(String(point.id));
+            return {
+              x: sprite?.x ?? pixel(point.x),
+              y: sprite?.y ?? pixel(point.y),
+            };
+          });
+      });
       this.timer -= stepMs;
       this.refresh();
     }
@@ -357,30 +373,17 @@ export class MapScene extends Phaser.Scene {
             [0, -25, 25, -50, 50][i % 5] +
           Math.sin(time / 116 + i) * 2,
       );
-      image(String(u.id), ally ? u.crop : "enemy", x, y);
-      if (!ally && bossWave(s.wave))
-        this.sprites.get(String(u.id))?.setScale(1.7);
+      const { shift, flash } = this.effects.pose(u.id, time);
+      const sprite = image(String(u.id), ally ? u.crop : "enemy", x + shift, y);
+      sprite.setScale(!ally && bossWave(s.wave) ? 1.7 : 1);
+      sprite.setAlpha(flash ? 0.62 : 1);
+      if (flash) g.lineStyle(1, 0xffdfaa, 0.85).strokeCircle(x + shift, y, 10);
       bar(
         x,
-        y - 19,
+        y - (!ally && bossWave(s.wave) ? 23 : 19),
         u.hp / (ally ? fighters[u.crop].hp : waves[s.wave - 1].hp),
         ally ? 0x97ec65 : 0xff7669,
       );
-      if (ally && u.crop === "thorn" && u.cool > fighters.thorn.interval - 3) {
-        const target = s.enemies.find((e) => e.hit);
-        if (target)
-          g.lineStyle(2, 0xfffa8c).lineBetween(
-            x,
-            y,
-            pixel(target.x),
-            pixel(target.y),
-          );
-      }
-      if (u.hit) {
-        g.fillStyle(0xfff2ba)
-          .fillRect(x - 7, y, 14, 3)
-          .fillRect(x - 1, y - 6, 3, 14);
-      }
     };
     s.units.forEach((u, i) => draw(u, i, true));
     s.enemies.forEach((u, i) => draw(u, i, false));
@@ -400,6 +403,7 @@ export class MapScene extends Phaser.Scene {
       else g.fillRect(x - 5, y - 5, 10, 10);
       g.fillRect(x - 7, y + 9, Math.ceil((14 * left) / economy.dropTicks), 2);
     }
+    this.effects.draw(time);
     for (const [key, sprite] of this.sprites)
       if (!used.has(key)) {
         sprite.destroy();
