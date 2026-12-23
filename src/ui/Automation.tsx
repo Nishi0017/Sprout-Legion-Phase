@@ -1,6 +1,6 @@
-import { jobs, waveLabel } from "../content/rules";
+import { farmJobs, jobs, waveLabel } from "../content/rules";
 import { active } from "../core/estate";
-import type { State, Tool, command } from "../core/game";
+import type { State, command } from "../core/game";
 import {
   purchasesPaused,
   recoveryModes,
@@ -15,8 +15,6 @@ const titles = {
   pause: "出撃まで自動購入を止める",
 };
 
-export const farmJobs = Object.keys(jobs) as Tool[];
-
 export function Automation({
   s,
   send,
@@ -30,7 +28,7 @@ export function Automation({
   const automatic = mode === "fallback" || mode === "retry";
   const target = recoveryWave(s);
   return (
-    <div className="economy-card">
+    <div className="economy-card" data-automated={count === farmJobs.length}>
       <h3>
         農場の自動化 {count}/{farmJobs.length}
       </h3>

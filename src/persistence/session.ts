@@ -1,4 +1,4 @@
-import { waveLabel } from "../content/rules";
+import { fighters, waveLabel } from "../content/rules";
 import { initial, type State } from "../core/game";
 import { key, backup, encode, decode, type Save } from "./save";
 import { resume, elapsed } from "./away";
@@ -101,7 +101,8 @@ export class Session {
       result.steps >= 50 ||
       result.gold ||
       result.materials ||
-      result.losses
+      result.losses ||
+      result.discoveries.length
     ) {
       const mode = result.wave
         ? "Wave " + waveLabel(result.wave) + " 周回"
@@ -118,7 +119,11 @@ export class Session {
         "　戦死 " +
         result.losses +
         "体" +
-        (result.switched ? "　元のWaveに復帰" : "");
+        (result.switched ? "　元のWaveに復帰" : "") +
+        (result.discoveries.length
+          ? "　図鑑に登録 " +
+            result.discoveries.map((kind) => fighters[kind].name).join("・")
+          : "");
     }
     this.show("playing");
     if (document.hidden) this.hide();

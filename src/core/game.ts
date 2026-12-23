@@ -43,6 +43,7 @@ import Decimal from "break_eternity.js";
 import {
   plots,
   farm,
+  farmJobs,
   crops,
   jobs,
   housing,
@@ -58,6 +59,7 @@ export type Tool = keyof typeof jobs;
 export type Job = Tool | Method;
 type Action =
   | { type: "skipGuide" }
+  | { type: "readDiscovery"; species: Species }
   | { type: "stopFollow" }
   | LabAction
   | VillageAction
@@ -176,6 +178,11 @@ function begin(s: State, w: number) {
   );
 }
 export function command(s: State, a: Action, farmOnly = false): string {
+  if (a.type === "readDiscovery") {
+    const index = s.stats.unreadDiscoveries.indexOf(a.species);
+    if (index >= 0) s.stats.unreadDiscoveries.splice(index, 1);
+    return "";
+  }
   if (a.type === "collectDrop") return collect(s, a.id);
   if (a.type === "skipGuide") {
     s.tutorial = "skip";
@@ -258,6 +265,10 @@ export function command(s: State, a: Action, farmOnly = false): string {
       target: null,
       blocked: "",
     });
+    if (!s.stats.automationReached)
+      s.stats.automationReached = farmJobs.every((job) =>
+        s.workers.some((worker) => worker.job === job),
+      );
     return "";
   }
   if (a.type === "fire") {

@@ -1,3 +1,4 @@
+import { farmJobs } from "../content/rules";
 import { defaultRecovery, recoveryModes } from "../core/recovery";
 import {
   discover,
@@ -58,6 +59,8 @@ const statsSchema = z.object({
   income: z.record(z.enum(incomeKinds), total),
   expense: z.record(z.enum(expenseKinds), total),
   discovered: z.array(species).max(species.options.length),
+  unreadDiscoveries: z.array(species).max(species.options.length).default([]),
+  automationReached: z.boolean().optional(),
   produced: z.partialRecord(species, int),
   kills: z.partialRecord(species, int),
   recent: z
@@ -222,7 +225,16 @@ export function decode(raw: string): Save {
     })
     .parse(JSON.parse(raw));
   const { loot, stats, ...saved } = data.state;
-  const s: State = { ...saved, stats: stats ?? statistics(saved.clock) };
+  const hasFullStaff = farmJobs.every((job) =>
+    saved.workers.some((worker) => worker.job === job),
+  );
+  const s: State = {
+    ...saved,
+    stats: {
+      ...(stats ?? statistics(saved.clock)),
+      automationReached: stats?.automationReached ?? hasFullStaff,
+    },
+  };
   const ids = [
     ...s.sites.flatMap((b) => (b.batch?.parent ? [b.batch.parent] : [])),
     ...s.workers,
@@ -240,6 +252,11 @@ export function decode(raw: string): Save {
   if (
     (s.stats.startedAt !== null && s.stats.startedAt > s.clock) ||
     new Set(s.stats.discovered).size !== s.stats.discovered.length ||
+    new Set(s.stats.unreadDiscoveries).size !==
+      s.stats.unreadDiscoveries.length ||
+    s.stats.unreadDiscoveries.some(
+      (kind) => !s.stats.discovered.includes(kind),
+    ) ||
     s.stats.recent.some(
       (item, i, items) =>
         item.second < secondAt(s.stats.startedAt ?? 0) ||

@@ -1,5 +1,10 @@
 import { purchasesPaused, recoveryWave } from "../core/recovery";
-import { farmJobs } from "./Automation";
+import {
+  commandMilestone,
+  discoveryMilestone,
+  MilestoneNotice,
+  type Milestone,
+} from "./Milestone";
 import { Construction } from "./Construction";
 import { BattleReward } from "./BattleReward";
 import type { Victory } from "../core/battleEvents";
@@ -17,6 +22,7 @@ import { command, initial, rescue, type State, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
 import {
   farm,
+  farmJobs,
   economy,
   stepMs,
   gate,
@@ -128,6 +134,11 @@ function hint() {
     ? automaticHints.empty
     : "空いた畑で種まき。栽培設定で作物を変更できます";
 }
+const milestones: Milestone[] = [];
+let currentMilestone:
+  { item: Milestone; expires: number; id: number } | undefined;
+let milestoneId = 0;
+
 const snapshot = () =>
   JSON.stringify([
     session.status,
@@ -150,6 +161,9 @@ const snapshot = () =>
       : null,
     s.money,
     s.stats.discovered,
+    s.stats.unreadDiscoveries,
+    s.stats.automationReached,
+    currentMilestone?.id,
     s.stats.produced,
     s.stats.kills,
     s.revision,
@@ -195,9 +209,12 @@ function send(action: Parameters<typeof command>[1]) {
       ? s.drops.find((item) => item.id === action.id)
       : undefined;
   const stocked = s.stock;
+  const hadAutomation = s.stats.automationReached;
   message = command(s, action);
   if (!message) {
-    if (action.type === "sell") {
+    const achievement = commandMilestone(s, action, hadAutomation);
+    if (achievement) milestones.push(achievement);
+    else if (action.type === "sell") {
       gold?.show(stocked * economy.sale);
       playSound("coin");
     } else if (drop) playSound(drop.soul ? "soul" : "material");
@@ -208,13 +225,10 @@ function send(action: Parameters<typeof command>[1]) {
     )
       playSound("build");
     else if (
-      action.type === "research" ||
-      action.type === "upgrade" ||
-      action.type === "study" ||
-      (action.type === "lab" && action.task === "study")
+      action.type !== "skipGuide" &&
+      action.type !== "stopFollow" &&
+      action.type !== "readDiscovery"
     )
-      playSound("research");
-    else if (action.type !== "skipGuide" && action.type !== "stopFollow")
       playSound("ui");
     session.save();
   }
@@ -334,8 +348,31 @@ function App() {
   const [, set] = useState(snapshot);
   useEffect(() => {
     let last = snapshot();
+    let wasPlaying = false;
+    let known = [...s.stats.discovered];
     gold = goldEffects(goldLayer.current!, balance.current!);
     update = () => {
+      const playing = session.status === "playing";
+      if (playing && wasPlaying && known.length !== s.stats.discovered.length) {
+        for (const kind of s.stats.discovered)
+          if (!known.includes(kind))
+            milestones.push(
+              discoveryMilestone(kind, s.stats.discovered.length),
+            );
+      }
+      if (!wasPlaying || known.length !== s.stats.discovered.length)
+        known = [...s.stats.discovered];
+      wasPlaying = playing;
+      if (!playing) {
+        milestones.length = 0;
+        currentMilestone = undefined;
+      } else if (!currentMilestone || currentMilestone.expires <= s.clock) {
+        const item = milestones.shift();
+        currentMilestone = item
+          ? { item, expires: s.clock + 38, id: ++milestoneId }
+          : undefined;
+        if (item) playSound(item.kind);
+      }
       const next = snapshot();
       if (last !== next) {
         last = next;
@@ -429,11 +466,31 @@ function App() {
             <button onClick={() => open("plan")}>栽培設定</button>
             <button className={mark("economy")} onClick={() => open("economy")}>
               経営
+              {s.stats.unreadDiscoveries.length > 0 && (
+                <span className="catalog-dot" aria-hidden="true" />
+              )}
             </button>
             <button onClick={() => open("save")}>保存・案内</button>
           </div>
         </div>
         <div id="world" />
+        <div
+          className={`milestone-layer${panel ? " over-panel" : ""}`}
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {currentMilestone && (
+            <MilestoneNotice
+              key={currentMilestone.id}
+              item={currentMilestone.item}
+              art={
+                currentMilestone.item.species
+                  ? scene.portrait(currentMilestone.item.species)
+                  : undefined
+              }
+            />
+          )}
+        </div>
         {reward && (
           <BattleReward
             reward={reward}

@@ -1095,12 +1095,18 @@ test("離席ワーカーで収穫したモンスターと統計がスマホで�
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
+  await expect(page.locator(".report")).toContainText("図鑑に登録 スライム");
+  await expect(page.locator(".milestone-notice")).toHaveCount(0);
   for (let round = 0; round < 2; round++) {
     await tap("経営");
     await tap("図鑑");
     const entry = page.getByRole("article", { name: "スライム", exact: true });
     await expect(entry).toContainText("発見済み");
+    await expect(entry.locator(".catalog-new")).toHaveCount(
+      round === 0 ? 1 : 0,
+    );
     await entry.locator("summary").tap();
+    await expect(entry.locator(".catalog-new")).toHaveCount(0);
     await expect(entry.getByText("生産 1 体", { exact: false })).toBeVisible();
     await tap("統計");
     const totals = page.getByRole("region", { name: "累計の統計" });
@@ -1365,5 +1371,94 @@ test("スマホで復帰設定を保存し、仲間の補充後に前のWaveを�
   await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
   await expect(btn("自動周回 ON")).toBeVisible();
   await expect(page.locator("footer")).toContainText("戦闘中");
+  await page.close();
+});
+
+test("作物研究と農場3職種の達成を順に表示し、再雇用で達成演出を繰り返さない", async ({
+  page,
+}) => {
+  const game = initial();
+  game.money = "400";
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save"))
+        localStorage.setItem("sprout-legion.save", raw);
+    },
+    encode(game, Date.now()),
+  );
+  await page.goto("/");
+  const press = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const milestone = page.locator(".milestone-notice");
+  await press("栽培設定");
+  await press("マッシュを研究");
+  await expect(milestone).toContainText("研究完了");
+  await expect(milestone).toContainText("マッシュ");
+  await press("閉じる");
+  await press("雇用 0/3");
+  await press("種まき係を雇用");
+  await press("水やり係を雇用");
+  await press("収穫係を雇用");
+  await expect(milestone).toContainText("自動化達成", { timeout: 10000 });
+  await expect(milestone).toContainText("農場の自動化 3/3");
+  await page.screenshot({
+    path: test.info().outputPath("automation-achieved.png"),
+  });
+  await page.reload();
+  await press("雇用 3/3");
+  await press("種まき係を解雇");
+  await press("種まき係を雇用");
+  await expect(
+    page.getByRole("heading", { name: "農場の自動化 3/3" }),
+  ).toBeVisible();
+  await expect(milestone).toHaveCount(0);
+});
+
+test("希少種の初発見を表示し、図鑑を確認するまでNEWが残る", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 360, height: 740 },
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  const game = initial();
+  game.best = 3;
+  game.money = "500";
+  expect(command(game, { type: "research", crop: "mash" })).toBe("");
+  expect(command(game, { type: "advance" })).toBe("");
+  expect(command(game, { type: "study", method: "pier" })).toBe("");
+  expect(command(game, { type: "build", kind: "pier", tile: 18 })).toBe("");
+  game.seed = 2000;
+  game.sites.at(-1)!.batch!.remaining = 15;
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save")) {
+        const save = JSON.parse(raw);
+        save.savedAt = Date.now();
+        localStorage.setItem("sprout-legion.save", JSON.stringify(save));
+      }
+    },
+    encode(game, 0),
+  );
+  await page.goto("/");
+  const milestone = page.locator(".milestone-notice");
+  await expect(milestone).toContainText("希少種を初発見");
+  await expect(milestone).toContainText("紅蓮鯉");
+  await expect(milestone).toHaveCSS("animation-name", "none");
+  await page.screenshot({ path: test.info().outputPath("rare-discovery.png") });
+  await page.reload();
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await tap("経営");
+  await tap("図鑑");
+  const card = page.getByRole("article", { name: "紅蓮鯉" });
+  await expect(card.locator(".catalog-new")).toHaveText("NEW");
+  await expect(
+    page.getByRole("progressbar", { name: "図鑑の発見数" }),
+  ).toHaveAttribute("value", "1");
+  await card.locator("summary").tap();
+  await expect(card.locator(".catalog-new")).toHaveCount(0);
+  await expect(milestone).toHaveCount(0);
   await page.close();
 });

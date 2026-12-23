@@ -53,10 +53,19 @@ export function Economy({
             }}
           >
             {name}
+            {name === "図鑑" && s.stats.unreadDiscoveries.length > 0 && (
+              <span className="catalog-dot" aria-hidden="true" />
+            )}
           </button>
         ))}
       </div>
-      {tab === "図鑑" && <Bestiary s={s} portrait={portrait} />}
+      {tab === "図鑑" && (
+        <Bestiary
+          s={s}
+          portrait={portrait}
+          read={(species) => send({ type: "readDiscovery", species })}
+        />
+      )}
       {tab === "統計" && <EconomyStats s={s} />}
       {tab === "里" && (
         <Village s={s} send={send} go={go} place={place} showLab={showLab} />

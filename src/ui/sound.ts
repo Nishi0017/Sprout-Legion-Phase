@@ -1,5 +1,20 @@
 // Short synthesized cues use a shared output so simultaneous notes stay audible.
 const cues = {
+  discovery: [
+    [659, 659, 0.13, 0],
+    [880, 1047, 0.2, 0.09],
+  ],
+  rare: [
+    [659, 659, 0.15, 0],
+    [880, 880, 0.15, 0.09],
+    [1175, 1568, 0.27, 0.18],
+  ],
+  automation: [
+    [392, 392, 0.15, 0],
+    [523, 523, 0.17, 0.09],
+    [784, 784, 0.25, 0.19],
+  ],
+
   ui: [[440, 330, 0.09, 0]],
   plant: [[210, 120, 0.09, 0]],
   water: [

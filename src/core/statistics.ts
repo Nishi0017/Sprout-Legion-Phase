@@ -27,6 +27,8 @@ export type Statistics = {
   income: Record<IncomeKind, string>;
   expense: Record<ExpenseKind, string>;
   discovered: Species[];
+  unreadDiscoveries: Species[];
+  automationReached: boolean;
   produced: Partial<Record<Species, number>>;
   kills: Partial<Record<Species, number>>;
   recent: Activity[];
@@ -46,6 +48,8 @@ export function statistics(startedAt: number | null = null): Statistics {
       land: "0",
     },
     discovered: [],
+    unreadDiscoveries: [],
+    automationReached: false,
     produced: {},
     kills: {},
     recent: [],
@@ -87,18 +91,20 @@ export function funds(s: State, kind: FundKind, amount: number) {
   }
 }
 
-export function discover(s: State, species: Species) {
-  if (!s.stats.discovered.includes(species)) s.stats.discovered.push(species);
+export function discover(s: State, species: Species, unread = false) {
+  if (s.stats.discovered.includes(species)) return;
+  s.stats.discovered.push(species);
+  if (unread) s.stats.unreadDiscoveries.push(species);
 }
 
 export function recordProduction(s: State, species: Species, amount = 1) {
-  discover(s, species);
+  discover(s, species, true);
   s.stats.produced[species] = (s.stats.produced[species] ?? 0) + amount;
   current(s).produced += amount;
 }
 
 export function recordKill(s: State, species: Species) {
-  discover(s, species);
+  discover(s, species, true);
   s.stats.kills[species] = (s.stats.kills[species] ?? 0) + 1;
   current(s).kills++;
 }

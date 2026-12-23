@@ -19,6 +19,7 @@ function losses(s: State) {
 export function resume(save: Save, now: number) {
   const s = save.state;
   const steps = elapsed(save.savedAt, now);
+  const discoveredBefore = s.stats.discovered.length;
   const recovery = recoveryWave(s);
   const requested =
     s.awayWave === -1
@@ -102,6 +103,7 @@ export function resume(save: Save, now: number) {
   return {
     save,
     steps,
+    discoveries: s.stats.discovered.slice(discoveredBefore),
     wave,
     switched,
     gold: Number(s.money) - money,

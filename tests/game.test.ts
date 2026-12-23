@@ -1287,3 +1287,35 @@ it("自動購入停止中は予約済みの種代も徴収せず、育成・手�
   expect(pond.stats.produced.turtle).toBe(2);
   expect(pond.stats.expense.seed).toBe("4");
 });
+
+it("初発見のNEWは図鑑を確認するまで保存され、同じ種類の生産で再登録されない", () => {
+  const s = initial();
+  s.plots[0].stage = "ready";
+  expect(harvest(s)).toBe("");
+  expect(decode(encode(s, 0)).state.stats.unreadDiscoveries).toEqual(["slime"]);
+  const old = JSON.parse(encode(s, 0));
+  delete old.state.stats.unreadDiscoveries;
+  expect(decode(JSON.stringify(old)).state.stats.unreadDiscoveries).toEqual([]);
+  expect(command(s, { type: "readDiscovery", species: "slime" })).toBe("");
+  s.plots[1].stage = "ready";
+  expect(harvest(s, 1)).toBe("");
+  expect(s.stats.discovered).toEqual(["slime"]);
+  expect(s.stats.unreadDiscoveries).toEqual([]);
+});
+
+it("農場3職種の達成は一度だけ記録し、旧セーブの配置も移行する", () => {
+  const s = initial();
+  s.money = "300";
+  for (const job of ["plant", "water"] as const)
+    expect(command(s, { type: "hire", job })).toBe("");
+  expect(s.stats.automationReached).toBe(false);
+  expect(command(s, { type: "hire", job: "harvest" })).toBe("");
+  expect(s.stats.automationReached).toBe(true);
+  const legacy = JSON.parse(encode(s, 0));
+  delete legacy.state.stats.automationReached;
+  expect(decode(JSON.stringify(legacy)).state.stats.automationReached).toBe(
+    true,
+  );
+  expect(command(s, { type: "fire", id: s.workers[0].id })).toBe("");
+  expect(decode(encode(s, 0)).state.stats.automationReached).toBe(true);
+});

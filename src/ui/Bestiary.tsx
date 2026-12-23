@@ -65,9 +65,11 @@ const abilities: Partial<Record<Species, string>> = {
 export function Bestiary({
   s,
   portrait,
+  read,
 }: {
   s: State;
   portrait: (kind: Species) => string | undefined;
+  read: (kind: Species) => void;
 }) {
   const [foundOnly, setFoundOnly] = useState(false);
   return (
@@ -78,6 +80,12 @@ export function Bestiary({
           発見 {s.stats.discovered.length}/{species.length} 種
         </span>
       </div>
+      <progress
+        className="catalog-progress"
+        aria-label="図鑑の発見数"
+        value={s.stats.discovered.length}
+        max={species.length}
+      />
       <p>能力は基礎値です。名前を開くと入手条件を確認できます。</p>
       <label className="catalog-filter">
         <input
@@ -92,6 +100,7 @@ export function Bestiary({
       )}
       {species.map((kind) => {
         const discovered = s.stats.discovered.includes(kind);
+        const unread = s.stats.unreadDiscoveries.includes(kind);
         if (foundOnly && !discovered) return null;
         const fighter = fighters[kind];
         const access = acquisition(s, kind);
@@ -102,7 +111,11 @@ export function Bestiary({
             key={kind}
             aria-label={fighter.name}
           >
-            <details>
+            <details
+              onToggle={(event) => {
+                if (unread && event.currentTarget.open) read(kind);
+              }}
+            >
               <summary>
                 {art && (
                   <img
@@ -113,6 +126,7 @@ export function Bestiary({
                 )}
                 <span>
                   <b>{fighter.name}</b>
+                  {unread && <span className="catalog-new">NEW</span>}
                   <small>
                     {fighter.role} ・ {affinity[kind]}属性
                   </small>
