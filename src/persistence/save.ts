@@ -1,3 +1,4 @@
+import { groundMaterials } from "../core/drops";
 import { modes } from "../core/tutorial";
 import { lab } from "../core/life";
 import { labRules, products, recipes } from "../content/life";
@@ -26,6 +27,10 @@ import { nextBattle, type State } from "../core/game";
 const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
 const counts = z.record(crop, int);
+const fieldPosition = {
+  x: z.number().min(0).max(24),
+  y: z.number().min(0).max(24),
+};
 const unit = z.object({
   id: int.positive(),
   crop: z.enum(Object.keys(fighters) as Species[]),
@@ -48,7 +53,18 @@ const state = z.object({
   army: int.max(3),
   revision: int,
   stock: int,
-  loot: int.max(economy.buffer),
+  loot: int.max(economy.buffer).default(0),
+  fallen: int.default(0),
+  drops: z
+    .array(
+      z.object({
+        ...fieldPosition,
+        id: int.positive(),
+        soul: z.enum(Object.keys(fighters) as Species[]).nullable(),
+        expires: int,
+      }),
+    )
+    .default([]),
   lab: z
     .object({
       era: int.max(3),
@@ -80,7 +96,11 @@ const state = z.object({
   seed: int.max(4294967295).default(villageRules.seed),
   feed: int.max(villageRules.limit).default(0),
   gear: int.max(villageRules.limit).default(0),
-  cart: z.object({ ...moving, load: int.max(economy.cartLoad) }),
+  cart: z.object({
+    ...moving,
+    load: int.max(economy.cartLoad),
+    field: z.object(fieldPosition).nullable().default(null),
+  }),
   sites: z.array(
     z.object({
       tile: int,
@@ -162,7 +182,7 @@ export function decode(raw: string): Save {
       state,
     })
     .parse(JSON.parse(raw));
-  const s = data.state;
+  const { loot, ...s } = data.state;
   const ids = [
     ...s.sites.flatMap((b) => (b.batch?.parent ? [b.batch.parent] : [])),
     ...s.workers,
@@ -216,7 +236,15 @@ export function decode(raw: string): Save {
         p.ready.some((k) => k !== "fin" && k !== "koi")
       );
     }) ||
-    !unique(ids) ||
+    !unique([...ids, ...s.drops.map((item) => item.id)]) ||
+    s.drops.some(
+      (item) =>
+        item.id >= s.nextId ||
+        item.expires <= s.clock ||
+        item.expires > s.clock + economy.dropTicks,
+    ) ||
+    (s.cart.field !== null &&
+      (s.cart.tile !== economy.exit || s.cart.progress !== 0)) ||
     ids.some((id) => id >= s.nextId) ||
     !unique(tiles) ||
     !unique(plots) ||
@@ -230,7 +258,7 @@ export function decode(raw: string): Save {
     s.lastCleared > s.best ||
     (s.result === "fight") !== !!s.enemies.length ||
     s.enemies.length > waves[s.wave - 1].count ||
-    s.loot + s.enemies.length > economy.buffer ||
+    groundMaterials(s) + loot + s.enemies.length > economy.buffer ||
     s.sites.filter((b) => b.kind === "bed").length !== plots.length ||
     s.plots.some(
       (p) =>
@@ -259,5 +287,15 @@ export function decode(raw: string): Save {
     throw Error("無効な経路");
   // Older saves could stop permanently on the victory screen.
   if (s.result === "won" && !s.restart && nextBattle(s)) s.restart = waveDelay;
-  return { ...data, version: 3 };
+  // Older saves stored uncollected materials as a single count.
+  for (let i = 0; i < loot; i++) {
+    s.drops.push({
+      id: s.nextId++,
+      x: gate.x + (i % 5) * 0.55,
+      y: gate.y - Math.floor(i / 5) * 0.55,
+      soul: null,
+      expires: s.clock + economy.dropTicks,
+    });
+  }
+  return { version: 3, savedAt: data.savedAt, state: s };
 }

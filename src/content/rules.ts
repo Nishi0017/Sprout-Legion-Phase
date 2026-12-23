@@ -179,6 +179,8 @@ export const economy = {
   buffer: 30,
   sale: 2,
   cartLoad: 5,
+  dropTicks: 300,
+  cartFieldSpeed: 0.55,
   exit: 39,
 };
 export const upgrades = {

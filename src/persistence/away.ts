@@ -1,3 +1,4 @@
+import { groundMaterials } from "../core/drops";
 import { command, nextBattle, tick, type State } from "../core/game";
 import { stepMs, economy, waveDelay, waves } from "../content/rules";
 import type { Save } from "./save";
@@ -8,10 +9,10 @@ export function elapsed(savedAt: number, now: number) {
   );
 }
 function materials(s: State) {
-  return s.stock + s.cart.load + s.loot;
+  return s.stock + s.cart.load;
 }
 function losses(s: State) {
-  return Object.values(s.souls).reduce((a, b) => a + b, 0);
+  return s.fallen;
 }
 // Run only on an isolated snapshot. The caller commits the result before displaying it.
 export function resume(save: Save, now: number) {
@@ -53,7 +54,7 @@ export function resume(save: Save, now: number) {
       s.result !== "fight" &&
       s.result !== "lost" &&
       s.units.length &&
-      s.loot + reserved + waves[wave - 1].count <= economy.buffer
+      groundMaterials(s) + reserved + waves[wave - 1].count <= economy.buffer
     ) {
       command(s, { type: "wave", wave });
     }
@@ -61,7 +62,8 @@ export function resume(save: Save, now: number) {
       !wave ||
       (s.result !== "fight" &&
         (!s.restart ||
-          s.loot + reserved + waves[wave - 1].count > economy.buffer));
+          groundMaterials(s) + reserved + waves[wave - 1].count >
+            economy.buffer));
     tick(s, idle);
   }
   if (switched) Object.assign(s, previous);

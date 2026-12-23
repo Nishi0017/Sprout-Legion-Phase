@@ -345,42 +345,94 @@ it("通路を閉じる建設は取引全体を取り消す", () => {
   expect(command(s, { type: "build", kind: "bed", tile: 8 })).toContain("通路");
   expect(s).toEqual(before);
 });
-it("満杯で周回停止、手動売却後に復帰、運搬中の二重売却を防止", () => {
+import { groundMaterials } from "../src/core/drops";
+
+function putDrop(s: State, x = 10, soul: "slime" | null = null) {
+  const id = s.nextId++;
+  s.drops.push({
+    id,
+    x,
+    y: gate.y,
+    soul,
+    expires: s.clock + economy.dropTicks,
+  });
+  return id;
+}
+const pick = (s: State, id: number) => command(s, { type: "collectDrop", id });
+
+it("倉庫満杯なら手動・台車の回収を停止し、売却で再開する", () => {
   const s = initial();
-  s.loot = 29;
+  const material = putDrop(s, 13);
+  const soul = putDrop(s, 14, "slime");
+  run(s, 2);
+  expect(s.cart.field?.x).toBeGreaterThan(7);
+  s.stock = stockLimit(s);
+  const stopped = structuredClone(s.cart);
+  expect(pick(s, material)).toContain("満杯");
+  expect(pick(s, soul)).toContain("満杯");
+  run(s, 10);
+  expect(s.cart).toEqual(stopped);
+  expect(s.drops).toHaveLength(2);
+  expect(command(s, { type: "sell" })).toBe("");
+  expect(s.money).toBe("110");
+  expect(s.drops).toHaveLength(2);
+  run(s, 100);
+  expect([s.stock, s.souls.slime, s.drops.length]).toEqual([1, 1, 0]);
+  expect(pick(s, material)).toBeTruthy();
+});
+
+it("未回収ドロップは消滅し、戦場満杯で保留中の周回が再開する", () => {
+  const s = initial();
+  for (let i = 0; i < 29; i++) putDrop(s);
+  const soul = putDrop(s, 10, "slime");
   s.stock = stockLimit(s);
   s.result = "won";
   s.best = 1;
   command(s, { type: "repeat" });
-  run(s, 50);
+  run(s, economy.dropTicks - 1);
   expect(s.result).toBe("won");
-  command(s, { type: "sell" });
-  command(s, { type: "sell" });
-  expect(s.money).toBe("168");
   tick(s);
   expect(s.result).toBe("fight");
-  s.loot = 5;
-  tick(s);
-  expect(s.cart.load).toBe(5);
-  expect(command(s, { type: "sell" })).toBeTruthy();
-  expect(command(s, { type: "remove", tile: 14 })).toBeTruthy();
-  expect(command(s, { type: "move", tile: 14, to: 6 })).toBe("");
-  run(s, 60);
-  expect(s.stock).toBe(5);
+  expect(groundMaterials(s)).toBe(0);
+  expect(pick(s, soul)).toBeTruthy();
+  expect(s.souls.slime).toBe(0);
 });
-it("戦闘死亡だけで魂を一度回収、討伐時だけ素材を付与", () => {
+
+it("戦闘死亡で位置付きの魂・素材が発生し、保存後に一度だけ手動回収できる", () => {
   const s = initial();
   grow(s);
   harvest(s);
   s.units[0].hp = 1;
   s.units[0].x = 14;
+  s.units[0].y = 4;
   s.enemies[0].hp = 1;
   s.enemies[1].x = 14;
-  run(s, 40);
-  expect(s.souls.slime).toBe(1);
-  expect(s.loot + s.cart.load + s.stock).toBe(1);
-  expect(s.money).toBe("54");
+  tick(s);
+  expect(s.drops.map((d) => [d.soul, d.x, d.y])).toEqual([
+    [null, 14, 4],
+    ["slime", 14, 4],
+  ]);
+  expect(s.souls.slime).toBe(0);
+  const copy = decode(encode(s, 0)).state;
+  const [material, soul] = copy.drops;
+  expect(pick(copy, material.id)).toBe("");
+  expect(pick(copy, material.id)).toBeTruthy();
+  expect(pick(copy, soul.id)).toBe("");
+  expect([copy.stock, copy.souls.slime, copy.money]).toEqual([1, 1, "54"]);
 });
+
+it("旧セーブの戦場素材を回収可能なドロップに移行する", () => {
+  const s = initial();
+  const old = JSON.parse(encode(s, 0));
+  delete old.state.drops;
+  delete old.state.cart.field;
+  old.state.loot = 3;
+  const copy = decode(JSON.stringify(old)).state;
+  expect(groundMaterials(copy)).toBe(3);
+  expect(copy.stock).toBe(0);
+  expect(decode(encode(copy, 0)).state.drops).toEqual(copy.drops);
+});
+
 it("属性、研究上限、軍団拡張と2編成でのWave10攻略", () => {
   expect(multiplier("草", "火")).toBe(0.75);
   expect(multiplier("草", "水")).toBe(1.5);
@@ -406,6 +458,7 @@ it("属性、研究上限、軍団拡張と2編成でのWave10攻略", () => {
       if (wave > 1) expect(command(s, { type: "wave", wave })).toBe("");
       finishBattle(s);
       expect(s.best).toBe(wave);
+      for (const item of [...s.drops]) pick(s, item.id);
       command(s, { type: "sell" });
     }
   }
@@ -460,6 +513,7 @@ it("未攻略戦を一時停止し、既攻略の報酬・損失を一度だけ�
   grow(s);
   harvest(s);
   finishBattle(s);
+  for (const item of [...s.drops]) pick(s, item.id);
   expect(command(s, { type: "away", wave: 2 })).toBeTruthy();
   command(s, { type: "wave", wave: 2 });
   const result = resume(decode(encode(s, 0)), 180000);
@@ -476,8 +530,8 @@ it("満杯まで農作業・戦闘を同時進行し、長期離席後も復元�
   command(s, { type: "repeat" });
   const result = resume(decode(encode(s, 0)), 86400000);
   const restored = decode(encode(result.save.state, 86400000)).state;
-  expect(result.materials).toBe(60);
-  expect(result.gold).toBeLessThan(300);
+  expect(result.materials).toBe(30);
+  expect(restored.stock).toBe(30);
   expect(result.gold).toBeGreaterThan(0);
   expect(restored.best).toBe(1);
   expect(restored.queue.length).toBeLessThanOrEqual(20);
@@ -504,10 +558,14 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
     expect(command(s, { type: "upgrade", key })).toBe("");
   if (s.result === "fight") finishBattle(s);
   command(s, { type: "repeat" });
+  command(s, { type: "sell" });
+  for (const item of [...s.drops]) pick(s, item.id);
+  command(s, { type: "sell" });
   for (let wave = 2; wave <= 10; wave++) {
     expect(command(s, { type: "wave", wave })).toBe("");
     finishBattle(s);
     expect(s.best).toBe(wave);
+    for (const item of [...s.drops]) pick(s, item.id);
     command(s, { type: "sell" });
   }
   command(s, { type: "away", wave: 1 });

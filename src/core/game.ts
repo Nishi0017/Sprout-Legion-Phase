@@ -1,3 +1,4 @@
+import { collect, drop, groundMaterials } from "./drops";
 import type { Tutorial } from "./tutorial";
 import { advanceLab, operate, type LabAction } from "./life";
 import { labRules } from "../content/life";
@@ -54,6 +55,7 @@ type Action =
   | { [K in Tool]: { type: K; index: number } }[Tool]
   | { type: "wave"; wave: number }
   | { type: "selectWave"; wave: number }
+  | { type: "collectDrop"; id: number }
   | { type: "repeat" };
 export type Unit = {
   home?: number;
@@ -123,7 +125,7 @@ export function rescue(s: State) {
     new Decimal(s.money).lt(farm.price) &&
     !s.held.length &&
     !s.stock &&
-    !s.loot &&
+    !groundMaterials(s) &&
     !s.cart.load &&
     !s.units.length &&
     !s.queue.length &&
@@ -134,13 +136,14 @@ function unit(s: State, x: number, y: number, hp: number): Unit {
   return { crop: "slime", id: s.nextId++, x, y, hp, cool: 0, hit: 0 };
 }
 export function full(s: State, w: number) {
-  return s.loot + waves[w - 1].count > economy.buffer;
+  return groundMaterials(s) + waves[w - 1].count > economy.buffer;
 }
 export function nextBattle(s: State) {
   return s.repeat ? s.wave : s.wave < waves.length ? s.wave + 1 : null;
 }
 function begin(s: State, w: number) {
-  if (full(s, w)) return "戦場の素材枠不足。経営で素材を売却してください";
+  if (full(s, w))
+    return "戦場の素材枠不足。素材を回収するか、消えるまでお待ちください";
   s.wave = w;
   s.gateHP = gate.hp;
   s.result = "fight";
@@ -152,6 +155,7 @@ function begin(s: State, w: number) {
   );
 }
 export function command(s: State, a: Action, farmOnly = false): string {
+  if (a.type === "collectDrop") return collect(s, a.id);
   if (a.type === "skipGuide") {
     s.tutorial = "skip";
     return "";
@@ -363,6 +367,8 @@ function nearest(from: Unit, targets: Unit[]) {
 }
 export function tick(s: State, farmOnly = false) {
   s.clock++;
+  if (s.drops.some((item) => item.expires <= s.clock))
+    s.drops = s.drops.filter((item) => item.expires > s.clock);
   transport(s);
   advanceLab(s);
   growVillage(s);
@@ -442,7 +448,7 @@ export function tick(s: State, farmOnly = false) {
         ),
       );
       u.cool = stats.interval;
-      if (!e.hp) s.loot++;
+      if (!e.hp) drop(s, e, null);
       if (!e.hp) gain(s, def.bounty, "討伐");
     }
   }
@@ -473,7 +479,10 @@ export function tick(s: State, farmOnly = false) {
             ),
           ),
         );
-        if (!target.hp) s.souls[target.crop]++;
+        if (!target.hp) {
+          drop(s, target, target.crop);
+          s.fallen++;
+        }
       } else s.gateHP = Math.max(0, s.gateHP - def.damage);
       e.cool = foe.interval;
     }

@@ -228,7 +228,7 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await expect(page.getByRole("dialog")).toContainText("倉庫 3/30", {
     timeout: 15000,
   });
-  await tap("戦場・倉庫から売却 ＋6 G");
+  await tap("倉庫素材を売却 ＋6 G");
   await expect(page.locator("strong")).toHaveText("60 G");
   await page.screenshot({ path: test.info().outputPath("inventory.png") });
   await page.close();
@@ -561,5 +561,54 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
+  await page.close();
+});
+
+test("スマホで満杯時の回収を拒否し、売却後に光る素材と魂を手動回収", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  await page.goto("/");
+  await page.locator("canvas").waitFor();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save";
+    const data = JSON.parse(localStorage.getItem(key)!);
+    const s = data.state;
+    s.stock = 30;
+    s.drops = [
+      { id: s.nextId++, x: 13, y: 3, soul: null, expires: s.clock + 300 },
+      { id: s.nextId++, x: 13, y: 5, soul: "slime", expires: s.clock + 300 },
+    ];
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await tap("戦場");
+  const box = (await page.locator("canvas").boundingBox())!;
+  const zoom = box.height / 256;
+  const pickup = (y: number) =>
+    page.touchscreen.tap(
+      box.x + box.width / 2 + 32 * zoom,
+      box.y + (y * 32 + 16) * zoom,
+    );
+  await pickup(3);
+  await expect(page.getByRole("status")).toContainText("倉庫が満杯");
+  await tap("経営");
+  await tap("在庫");
+  await tap("倉庫素材を売却 ＋60 G");
+  await tap("閉じる");
+  await pickup(3);
+  await pickup(5);
+  const saved = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
+  );
+  expect([saved.stock, saved.souls.slime, saved.drops.length]).toEqual([
+    1, 1, 0,
+  ]);
   await page.close();
 });

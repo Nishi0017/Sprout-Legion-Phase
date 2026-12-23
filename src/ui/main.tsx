@@ -1,3 +1,4 @@
+import { collectionFull } from "../core/drops";
 import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
 import { active, beds } from "../core/estate";
@@ -27,7 +28,9 @@ function hint() {
     s.result !== "fight" &&
     full(s, s.result === "won" ? (nextBattle(s) ?? s.wave) : s.wave)
   )
-    return "素材枠不足　経営 → 在庫で売却してください";
+    return collectionFull(s)
+      ? "倉庫満杯　経営 → 在庫で売却すると回収を再開します"
+      : "戦場の素材枠不足　光る素材を回収するか、消滅を待ってください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1-1 に再挑戦";
   const step = guidance(s);
   if (step) return step.text;
@@ -79,7 +82,7 @@ const snapshot = () =>
     s.money,
     s.revision,
     s.stock,
-    s.loot,
+    s.drops.length,
     s.cart.load,
     s.held.length,
     s.souls,
@@ -120,6 +123,7 @@ function send(action: Parameters<typeof command>[1]) {
 const scene = new MapScene(
   s,
   (index) => send({ type: tool, index }),
+  (id) => send({ type: "collectDrop", id }),
   () => update(),
   () => {
     if (s.tutorial === "follow") send({ type: "stopFollow" });
@@ -287,7 +291,9 @@ function App() {
           <WaveTrack s={s} send={send} />
         </section>
       </footer>
-      <p>ドラッグで移動　・　ピンチ／ホイールで拡大縮小　・　収穫で初出撃</p>
+      <p>
+        戦場の光をクリック・タップで回収　・　ドラッグで移動　・　ピンチ／ホイールで拡大縮小　・　収穫で初出撃
+      </p>
       {panel && (
         <div className="shade" onClick={() => open(null)}>
           <div

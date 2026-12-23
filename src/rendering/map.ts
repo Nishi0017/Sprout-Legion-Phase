@@ -1,3 +1,4 @@
+import { economy } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
@@ -16,6 +17,7 @@ export class MapScene extends Phaser.Scene {
   constructor(
     private state: State,
     private tap: (i: number) => void,
+    private collect: (id: number) => void,
     private refresh: () => void,
     private cancelFollow: () => void,
     private playing: () => boolean,
@@ -102,6 +104,19 @@ export class MapScene extends Phaser.Scene {
       )
         return;
       const p = c.getWorldPoint(start.x, start.y);
+      let closest = 12;
+      let dropId: number | undefined;
+      for (const drop of this.state.drops) {
+        const distance = Math.hypot(p.x - pixel(drop.x), p.y - pixel(drop.y));
+        if (distance <= closest) {
+          closest = distance;
+          dropId = drop.id;
+        }
+      }
+      if (dropId !== undefined) {
+        this.collect(dropId);
+        return;
+      }
       const index = this.state.plots
         .map((b) => coordinates(b.tile))
         .findIndex(
@@ -236,15 +251,21 @@ export class MapScene extends Phaser.Scene {
     }
     const cart = s.cart;
     const t = cart.progress / duration(cart.next, s);
-    const cx = pixel((cart.tile % 8) + ((cart.next % 8) - (cart.tile % 8)) * t),
+    const cx = pixel(
+        cart.field?.x ??
+          (cart.tile % 8) + ((cart.next % 8) - (cart.tile % 8)) * t,
+      ),
       cy = pixel(
-        Math.floor(cart.tile / 8) +
-          (Math.floor(cart.next / 8) - Math.floor(cart.tile / 8)) * t,
+        cart.field?.y ??
+          Math.floor(cart.tile / 8) +
+            (Math.floor(cart.next / 8) - Math.floor(cart.tile / 8)) * t,
       );
     g.fillStyle(0x553546)
       .fillRect(cx - 9, cy - 3, 18, 9)
       .fillRect(cx - 7, cy + 6, 4, 3)
       .fillRect(cx + 3, cy + 6, 4, 3);
+    g.fillStyle(0xffcd92).fillRect(cx - 5, cy - 11, 6, 5);
+    g.fillStyle(0x668c57).fillRect(cx - 6, cy - 14, 8, 4);
     if (cart.load) g.fillStyle(0xffce4d).fillRect(cx - 6, cy - 9, 12, 9);
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
     const draw = (u: Unit, i: number, ally: boolean) => {
@@ -290,6 +311,22 @@ export class MapScene extends Phaser.Scene {
     };
     s.units.forEach((u, i) => draw(u, i, true));
     s.enemies.forEach((u, i) => draw(u, i, false));
+    for (const item of s.drops) {
+      const x = pixel(item.x),
+        y = pixel(item.y);
+      const left = item.expires - s.clock;
+      const color = item.soul ? 0x79efff : 0xffd36f;
+      g.fillStyle(0x302c43, 0.8).fillCircle(x, y, 9);
+      g.fillStyle(color, left <= 50 && Math.floor(s.clock / 3) % 2 ? 0.45 : 1);
+      if (item.soul)
+        g.fillTriangle(x, y - 7, x - 5, y + 2, x + 5, y + 2).fillCircle(
+          x,
+          y + 1,
+          4,
+        );
+      else g.fillRect(x - 5, y - 5, 10, 10);
+      g.fillRect(x - 7, y + 9, Math.ceil((14 * left) / economy.dropTicks), 2);
+    }
     for (const [key, sprite] of this.sprites)
       if (!used.has(key)) {
         sprite.destroy();

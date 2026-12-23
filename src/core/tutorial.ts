@@ -6,7 +6,7 @@ export function guidance(s: State) {
   if (s.tutorial === "skip" || s.tutorial === "done") return null;
   if (s.best) {
     if (Number(s.money) < jobs.plant.cost) {
-      if (s.stock + s.loot)
+      if (s.stock)
         return {
           target: "economy",
           text: "雇用資金は「経営」→ 在庫で素材を売却",

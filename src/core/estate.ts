@@ -1,3 +1,10 @@
+import {
+  collect,
+  collectionFull,
+  distance,
+  type Drop,
+  type Position,
+} from "./drops";
 import { lab } from "./life";
 import { batch, type Batch } from "./village";
 import { special } from "../content/rules";
@@ -44,7 +51,8 @@ export function estate() {
     power: 0,
     army: 0,
     stock: 0,
-    loot: 0,
+    drops: [] as Drop[],
+    fallen: 0,
     lab: lab(),
     souls: {
       fairy: 0,
@@ -59,7 +67,13 @@ export function estate() {
       mash: 0,
       thorn: 0,
     },
-    cart: { tile: rule.exit, load: 0, progress: 0, next: rule.exit },
+    cart: {
+      tile: rule.exit,
+      load: 0,
+      progress: 0,
+      next: rule.exit,
+      field: null as Position | null,
+    },
     held: [] as Unit[],
   };
 }
@@ -140,10 +154,10 @@ export function layout(s: State) {
 export function manage(s: State, a: Management): string {
   const money = new Decimal(s.money);
   if (a.type === "sell") {
-    const qty = s.stock + s.loot;
+    const qty = s.stock;
     if (!qty) return "売却できる素材がありません";
     s.money = money.add(qty * rule.sale).toString();
-    s.stock = s.loot = 0;
+    s.stock = 0;
     return "";
   }
   if (a.type === "upgrade") {
@@ -246,8 +260,37 @@ export function manage(s: State, a: Management): string {
   Object.assign(s, next);
   return "";
 }
+const [gateX, gateY] = point(rule.exit);
+const cartGate = { x: gateX, y: gateY };
+
+function sweep(s: State) {
+  const c = s.cart;
+  const from = c.field ?? cartGate;
+  let target: Drop | undefined;
+  if (!collectionFull(s) && c.load < rule.cartLoad) {
+    for (const item of s.drops) {
+      if (!target || distance(from, item) < distance(from, target))
+        target = item;
+    }
+  }
+  if (!target && !c.field) return;
+  const to = target ?? cartGate;
+  const length = distance(from, to);
+  if (length > rule.cartFieldSpeed) {
+    const step = rule.cartFieldSpeed / length;
+    c.field = {
+      x: from.x + (to.x - from.x) * step,
+      y: from.y + (to.y - from.y) * step,
+    };
+  } else if (target) {
+    c.field = { x: target.x, y: target.y };
+    collect(s, target.id, true);
+  } else c.field = null;
+}
+
 export function transport(s: State) {
   const c = s.cart;
+  if (s.stock >= stockLimit(s)) return;
   if (c.progress) {
     if (++c.progress >= duration(c.next, s)) {
       c.tile = c.next;
@@ -255,11 +298,11 @@ export function transport(s: State) {
     }
     return;
   }
-  if (!c.load && c.tile === rule.exit) {
-    c.load = Math.min(s.loot, rule.cartLoad, stockLimit(s) - s.stock);
-    s.loot -= c.load;
-    if (!c.load) return;
+  if (c.tile === rule.exit && (c.field || (!c.load && s.drops.length))) {
+    sweep(s);
+    return;
   }
+  if (!c.load && c.tile === rule.exit) return;
   const goals = c.load
     ? s.sites
         .filter((b) => b.kind === "store")

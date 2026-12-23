@@ -1,3 +1,4 @@
+import { collectionFull, groundMaterials } from "../core/drops";
 import { Village } from "./Village";
 import { special } from "../content/rules";
 import { useState } from "react";
@@ -158,17 +159,20 @@ export function Economy({
         <>
           <h3>敵素材　単価 {economy.sale} G</h3>
           <p>
-            戦場 {s.loot}/{economy.buffer}　運搬中 {s.cart.load}　倉庫 {s.stock}
-            /{stockLimit(s)}
+            未回収 {groundMaterials(s)}/{economy.buffer}　運搬中 {s.cart.load}
+            　倉庫 {s.stock}/{stockLimit(s)}
           </p>
-          {s.stock >= stockLimit(s) && (
-            <p>倉庫満杯。売却か倉庫の増設で運搬再開</p>
+          <p>
+            未回収の魂 {s.drops.length - groundMaterials(s)}
+            　光をタップするか回収係を待ってください。
+          </p>
+          {collectionFull(s) && (
+            <p>
+              倉庫に空きがありません。売却・加工・倉庫の増設で回収を再開します。
+            </p>
           )}
-          <button
-            disabled={!s.stock && !s.loot}
-            onClick={() => send({ type: "sell" })}
-          >
-            戦場・倉庫から売却 ＋{(s.stock + s.loot) * economy.sale} G
+          <button disabled={!s.stock} onClick={() => send({ type: "sell" })}>
+            倉庫素材を売却 ＋{s.stock * economy.sale} G
           </button>
           <h3>
             取り置き {s.held.length}/{holdLimit(s)}
