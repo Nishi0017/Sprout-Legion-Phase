@@ -51,6 +51,7 @@ type Action =
   | { type: "hire"; job: Job }
   | { type: "fire"; id: number }
   | { type: "research"; crop: Crop }
+  | { type: "planBeds"; crop: Crop; indices: number[] }
   | { type: "plan"; all?: boolean; crop: Crop; from: number; to: number }
   | { [K in Tool]: { type: K; index: number } }[Tool]
   | { type: "wave"; wave: number }
@@ -243,6 +244,16 @@ export function command(s: State, a: Action, farmOnly = false): string {
     if (new Decimal(s.money).lt(price)) return "研究資金が不足しています";
     s.money = new Decimal(s.money).sub(price).toString();
     s.unlocked.push(a.crop);
+    return "";
+  }
+  if (a.type === "planBeds") {
+    if (!s.unlocked.includes(a.crop)) return "先に研究してください";
+    if (
+      !a.indices.length ||
+      a.indices.some((index) => !Number.isInteger(index) || !s.plots[index])
+    )
+      return "範囲に畑がありません";
+    for (const index of a.indices) s.plots[index].plan = a.crop;
     return "";
   }
   if (a.type === "plan") {

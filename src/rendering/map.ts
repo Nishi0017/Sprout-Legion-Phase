@@ -14,6 +14,30 @@ export class MapScene extends Phaser.Scene {
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private bars!: Phaser.GameObjects.Graphics;
   private last = new Map<number, [number, number]>();
+  private applyBeds: ((indices: number[]) => void) | null = null;
+  private selection: {
+    start: Phaser.Math.Vector2;
+    end: Phaser.Math.Vector2;
+  } | null = null;
+  selectBeds(apply: ((indices: number[]) => void) | null) {
+    this.applyBeds = apply;
+    this.selection = null;
+  }
+  private overlap(start: Phaser.Math.Vector2, end: Phaser.Math.Vector2) {
+    const left = Math.min(start.x, end.x),
+      right = Math.max(start.x, end.x);
+    const top = Math.min(start.y, end.y),
+      bottom = Math.max(start.y, end.y);
+    return this.state.plots.flatMap((plot, index) => {
+      const [x, y] = coordinates(plot.tile);
+      return left < (x + 1) * 32 &&
+        right >= x * 32 &&
+        top < (y + 1) * 32 &&
+        bottom >= y * 32
+        ? [index]
+        : [];
+    });
+  }
   constructor(
     private state: State,
     private tap: (i: number) => void,
@@ -69,15 +93,24 @@ export class MapScene extends Phaser.Scene {
       return new Phaser.Math.Vector2(e.clientX - box.left, e.clientY - box.top);
     };
     canvas.onpointerdown = (e) => {
+      if (e.button !== 0) return;
       canvas.setPointerCapture(e.pointerId);
       start = point(e);
       moved = fingers.size > 0;
       fingers.set(e.pointerId, start);
+      if (this.applyBeds && fingers.size === 1) {
+        const world = c.getWorldPoint(start.x, start.y);
+        this.selection = { start: world, end: world };
+      } else this.selection = null;
     };
     canvas.onpointermove = (e) => {
       const prev = fingers.get(e.pointerId);
       if (!prev) return;
       const p = point(e);
+      if (this.selection) {
+        this.selection.end = c.getWorldPoint(p.x, p.y);
+        return;
+      }
       if (!moved && p.distance(start) < 8) return;
       moved = true;
       this.cancelFollow();
@@ -93,10 +126,19 @@ export class MapScene extends Phaser.Scene {
       fingers.set(e.pointerId, p);
     };
     canvas.onpointercancel = (e) => {
+      this.selection = null;
       moved = true;
       fingers.delete(e.pointerId);
     };
     canvas.onpointerup = (e) => {
+      if (this.selection && fingers.delete(e.pointerId)) {
+        const finish = point(e);
+        const end = c.getWorldPoint(finish.x, finish.y);
+        const indices = this.overlap(this.selection.start, end);
+        this.selection = null;
+        this.applyBeds?.(indices);
+        return;
+      }
       if (
         !fingers.delete(e.pointerId) ||
         moved ||
@@ -125,6 +167,8 @@ export class MapScene extends Phaser.Scene {
       if (index >= 0) this.tap(index);
     };
     canvas.onwheel = (e) => {
+      this.selection = null;
+      if (fingers.size) moved = true;
       e.preventDefault();
       this.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
     };
@@ -173,6 +217,19 @@ export class MapScene extends Phaser.Scene {
       sprite.setTexture(texture).setPosition(Math.round(x), Math.round(y));
     };
     const g = this.bars.clear();
+    if (this.selection) {
+      const { start, end } = this.selection;
+      const x = Math.min(start.x, end.x),
+        y = Math.min(start.y, end.y);
+      const width = Math.abs(start.x - end.x),
+        height = Math.abs(start.y - end.y);
+      g.fillStyle(0x82f8da, 0.16).fillRect(x, y, width, height);
+      g.lineStyle(1, 0x82f8da).strokeRect(x, y, width, height);
+      for (const index of this.overlap(start, end)) {
+        const [col, row] = plots[index];
+        g.lineStyle(3, 0x60ffe2).strokeRect(col * 32 + 3, row * 32 + 3, 26, 26);
+      }
+    }
     const bar = (x: number, y: number, ratio: number, color: number) => {
       g.fillStyle(0x292342).fillRect(x - 13, y, 26, 4);
       g.fillStyle(color).fillRect(x - 12, y + 1, Math.ceil(24 * ratio), 2);

@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { command, initial, rescue, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
-import { farm, gate, crops, housing } from "../content/rules";
+import { farm, gate, crops, housing, type Crop } from "../content/rules";
 import { MapScene } from "../rendering/map";
 import "./style.css";
 
@@ -134,6 +134,7 @@ function App() {
   const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
     null,
   );
+  const [mapCrop, setMapCrop] = useState<Crop | null>(null);
   const guide = guidance(s);
   const mark = (target: string) =>
     guide?.target === target ? "suggest" : undefined;
@@ -231,7 +232,21 @@ function App() {
         </button>
       )}
       <aside>
-        <span role="status">{hint()}</span>
+        <span role="status">
+          {mapCrop && s.clock >= until
+            ? `${crops[mapCrop].name}を指定。農場をドラッグ、1マスならタップ`
+            : hint()}
+        </span>
+        {mapCrop && (
+          <button
+            onClick={() => {
+              scene.selectBeds(null);
+              setMapCrop(null);
+            }}
+          >
+            範囲指定を終了
+          </button>
+        )}
         {guide && (
           <button
             className="skip"
@@ -316,7 +331,18 @@ function App() {
               ) : panel === "staff" ? (
                 <Staff s={s} send={send} />
               ) : (
-                <Plans s={s} send={send} />
+                <Plans
+                  s={s}
+                  send={send}
+                  selectOnMap={(crop) => {
+                    open(null);
+                    setMapCrop(crop);
+                    scene.focusMap(false);
+                    scene.selectBeds((indices) =>
+                      send({ type: "planBeds", crop, indices }),
+                    );
+                  }}
+                />
               )}
             </div>
             <div role="alert">{s.clock < until ? message : ""}</div>

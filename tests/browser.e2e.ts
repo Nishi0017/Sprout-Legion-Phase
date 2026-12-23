@@ -148,11 +148,19 @@ test("手動で雇用費を稼ぎ、3職種による栽培・出撃と研究を�
   await expect.poll(funds, { timeout: 60000 }).toBeGreaterThanOrEqual(65);
   await button("栽培設定").click();
   await button("マッシュを研究").click();
-  await button("畑 1 スライム").click();
-  await button("畑 2 スライム").click();
-  await expect(button("畑 1 マッシュ")).toBeVisible();
-  await expect(button("畑 3 スライム")).toBeVisible();
-  await button("閉じる").click();
+  await button("マップで栽培範囲を指定").click();
+  const scale = box.height / 256;
+  await page.mouse.move(box.x + 80 * scale, box.y + 90 * scale);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160 * scale, box.y + 118 * scale, { steps: 6 });
+  await page.mouse.up();
+  const plans = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("sprout-legion.save")!).state.plots.map(
+      (p: { plan: string }) => p.plan,
+    ),
+  );
+  expect(plans).toEqual(["mash", "mash", "slime", "slime"]);
+  await button("範囲指定を終了").click();
   await button("雇用 3/3").click();
   await button("収穫係を解雇").click();
   await button("閉じる").click();
@@ -610,5 +618,54 @@ test("スマホで満杯時の回収を拒否し、売却後に光る素材と�
   expect([saved.stock, saved.souls.slime, saved.drops.length]).toEqual([
     1, 1, 0,
   ]);
+  await page.close();
+});
+
+test("スマホで空き地からドラッグして触れた畑だけ一括指定", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  await page.goto("/");
+  await page.locator("canvas").waitFor();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save",
+      data = JSON.parse(localStorage.getItem(key)!);
+    data.state.unlocked.push("mash");
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await tap("栽培設定");
+  await tap("マッシュを選択");
+  await tap("マップで栽培範囲を指定");
+  const box = (await page.locator("canvas").boundingBox())!,
+    zoom = box.height / 256;
+  const x = (worldX: number) => box.x + box.width / 2 + (worldX - 128) * zoom;
+  const y = (worldY: number) => box.y + worldY * zoom;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: x(78), y: y(88) }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: x(113), y: y(155) }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  const plans = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("sprout-legion.save")!).state.plots.map(
+      (p: { plan: string }) => p.plan,
+    ),
+  );
+  expect(plans).toEqual(["mash", "slime", "mash", "slime"]);
+  await tap("範囲指定を終了");
   await page.close();
 });

@@ -90,9 +90,12 @@ export function Staff({ s, send }: Props) {
     </>
   );
 }
-export function Plans({ s, send }: Props) {
+export function Plans({
+  s,
+  send,
+  selectOnMap,
+}: Props & { selectOnMap: (crop: Crop) => void }) {
   const [kind, select] = useState<Crop>("slime");
-  const [first, setFirst] = useState<number | null>(null);
   return (
     <>
       <h2>研究と栽培指定</h2>
@@ -115,7 +118,6 @@ export function Plans({ s, send }: Props) {
                 if (!known) send({ type: "research", crop: k });
                 if (s.unlocked.includes(k)) {
                   select(k);
-                  setFirst(null);
                 }
               }}
             >
@@ -131,38 +133,18 @@ export function Plans({ s, send }: Props) {
       <h3>
         次に植える種　<small>{crops[kind].name}</small>
       </h3>
-      <p>
-        {first === null
-          ? "範囲の始点を選択。1マスなら同じ畑を2回タップ。"
-          : "終点を選ぶと反映します。育成中の種は変わりません。"}
-      </p>
-      <div className="beds">
-        {s.plots.map((p, i) => (
-          <button
-            key={i}
-            aria-pressed={first === i}
-            onClick={() => {
-              if (first === null) setFirst(i);
-              else {
-                send({ type: "plan", crop: kind, from: first, to: i });
-                setFirst(null);
-              }
-            }}
-          >
-            畑 {i + 1}　{crops[p.plan].name}
-          </button>
-        ))}
-      </div>
+      <p>農場マップで範囲を選びます。育成中の作物はそのままです。</p>
       <div className="row">
+        <button onClick={() => selectOnMap(kind)}>
+          マップで栽培範囲を指定
+        </button>
         <button
-          onClick={() => {
-            send({ type: "plan", crop: kind, from: 0, to: 3, all: true });
-            setFirst(null);
-          }}
+          onClick={() =>
+            send({ type: "plan", crop: kind, from: 0, to: 0, all: true })
+          }
         >
           全畑に指定
         </button>
-        {first !== null && <button onClick={() => setFirst(null)}>取消</button>}
       </div>
     </>
   );
