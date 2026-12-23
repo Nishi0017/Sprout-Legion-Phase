@@ -1,4 +1,10 @@
-import { bossWave, chapterSize, waveLabel, waves } from "../content/rules";
+import {
+  bossWave,
+  chapterSize,
+  stepMs,
+  waveLabel,
+  waves,
+} from "../content/rules";
 import { full, nextBattle, type command, type State } from "../core/game";
 
 export function WaveTrack({
@@ -56,22 +62,30 @@ export function WaveTrack({
           ›
         </button>
       </div>
-      {!fighting &&
-        (pending ? (
-          <button onClick={() => send({ type: "selectWave", wave: pending })}>
-            Wave {waveLabel(pending)} の準備
-          </button>
-        ) : (
-          <button
-            className={
-              s.preparing || s.result === "lost" ? "suggest" : undefined
-            }
-            disabled={full(s, s.wave)}
-            onClick={() => send({ type: "wave", wave: s.wave })}
-          >
-            出撃
-          </button>
-        ))}
+      {pending ? (
+        <button onClick={() => send({ type: "selectWave", wave: pending })}>
+          {waveLabel(pending)} の準備
+          {!full(s, pending) && s.restart > 0 && (
+            <span className="wave-countdown">
+              {Math.ceil((s.restart * stepMs) / 1000)}秒
+            </span>
+          )}
+        </button>
+      ) : (
+        <button
+          className={
+            !fighting && s.preparing && s.units.length ? "suggest" : undefined
+          }
+          disabled={
+            fighting ||
+            full(s, s.wave) ||
+            ((s.preparing || s.result === "lost") && !s.units.length)
+          }
+          onClick={() => send({ type: "wave", wave: s.wave })}
+        >
+          {fighting ? "出撃中" : "出撃"}
+        </button>
+      )}
       <button aria-pressed={s.repeat} onClick={() => send({ type: "repeat" })}>
         自動周回 {s.repeat ? "ON" : "OFF"}
       </button>

@@ -4,7 +4,7 @@ export const modes = ["intro", "follow", "manual", "skip", "done"] as const;
 export type Tutorial = (typeof modes)[number];
 export function guidance(s: State) {
   if (s.tutorial === "skip" || s.tutorial === "done") return null;
-  if (s.best) {
+  if (s.best && s.result !== "lost" && !s.preparing) {
     if (Number(s.money) < jobs.plant.cost) {
       if (s.stock)
         return {
@@ -19,9 +19,26 @@ export function guidance(s: State) {
               text: "攻略済み Wave を選んで出撃し、雇用資金を集めよう",
             };
     } else
-      return { target: "staff", text: "初勝利！「雇用」で種まき係を雇おう" };
+      return {
+        target: "staff",
+        text:
+          s.result === "won"
+            ? "初勝利！「雇用」で種まき係を雇おう"
+            : "「雇用」で種まき係を雇おう",
+      };
   }
+  if ((s.preparing || s.result === "lost") && s.units.length)
+    return {
+      target: "deploy",
+      text: "仲間が揃ったら「出撃」を押して再挑戦しよう",
+    };
   if (s.units.length && s.result === "fight") {
+    if (s.plots.some((p) => p.stage === "ready"))
+      return {
+        target: "harvest",
+        stage: "ready",
+        text: "「収穫」で残りの仲間も出撃できます",
+      };
     if (s.tutorial === "follow" && s.units[0].x < gate.x)
       return { target: "follow", text: "初出撃！ ドラッグで追跡解除" };
     return {
@@ -50,11 +67,6 @@ export function guidance(s: State) {
       stage: "wet",
       text: "成長中。青いゲージが満ちるまで待とう",
     };
-  if ((s.preparing || s.result === "lost") && s.units.length)
-    return {
-      target: "deploy",
-      text: "仲間が揃ったら「出撃」を押して再挑戦しよう",
-    };
   if (s.held.length && !s.units.length)
     return {
       target: "economy",
@@ -63,9 +75,6 @@ export function guidance(s: State) {
   return {
     target: "plant",
     stage: "empty",
-    text:
-      s.result === "lost"
-        ? "再挑戦！ 農場で「種まき」から"
-        : "「種まき」→ 黄色い枠の畑を押そう",
+    text: "「種まき」→ 黄色い枠の畑を押そう",
   };
 }

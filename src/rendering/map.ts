@@ -38,6 +38,8 @@ export class MapScene extends Phaser.Scene {
     "(prefers-reduced-motion: reduce)",
   );
   private timer = 0;
+  private followAfter = 0;
+  private readonly pointers = new Map<number, Phaser.Math.Vector2>();
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private effects!: BattleEffects;
   private shadows!: Phaser.GameObjects.Graphics;
@@ -86,7 +88,7 @@ export class MapScene extends Phaser.Scene {
   }
   constructor(
     private state: State,
-    private tap: (i: number) => void,
+    private tap: (i: number) => boolean,
     private collect: (id: number) => void,
     private refresh: () => void,
     private cancelFollow: () => void,
@@ -146,7 +148,7 @@ export class MapScene extends Phaser.Scene {
   private inputHandlers() {
     const canvas = this.game.canvas,
       c = this.cameras.main;
-    const fingers = new Map<number, Phaser.Math.Vector2>();
+    const fingers = this.pointers;
     let moved = false,
       start = new Phaser.Math.Vector2();
     const point = (e: PointerEvent) => {
@@ -239,7 +241,11 @@ export class MapScene extends Phaser.Scene {
         .findIndex(
           ([x, y]) => Math.floor(p.x / 32) === x && Math.floor(p.y / 32) === y,
         );
-      if (index >= 0) this.tap(index);
+      if (index >= 0) {
+        const harvesting = this.state.plots[index].stage === "ready";
+        if (this.tap(index) && harvesting)
+          this.followAfter = this.time.now + 1500;
+      }
     };
     canvas.onwheel = (e) => {
       this.selection = null;
@@ -283,9 +289,16 @@ export class MapScene extends Phaser.Scene {
       reducedMotion,
     );
     const leader = s.units[0];
-    if (s.tutorial === "follow" && leader && s.result === "fight") {
+    if (
+      s.tutorial === "follow" &&
+      leader &&
+      s.result === "fight" &&
+      !reducedMotion &&
+      !this.pointers.size &&
+      time >= this.followAfter &&
+      !s.plots.some((plot) => plot.stage === "ready")
+    ) {
       const c = this.cameras.main;
-      // Allow a short pause at the beds for consecutive harvests.
       if (leader.x >= 5.5) {
         const blend = 1 - Math.exp(-delta / 175);
         const x = pixel(leader.x) + Math.min(48, c.width / c.zoom / 5);

@@ -81,11 +81,17 @@ for (const mobile of [false, true]) {
       await button("戦場").click();
       await expect(page.locator("footer")).toContainText("移動 0");
       await page.screenshot({ path: test.info().outputPath("battle.png") });
+      const harvestTop = () =>
+        button("収穫").evaluate(
+          (el) => el.getBoundingClientRect().top + window.scrollY,
+        );
+      const beforeReward = await harvestTop();
       await expect(gold).toHaveText("74 G", { timeout: 22000 });
       const reward = page.getByRole("region", { name: "初攻略の報酬" });
       await expect(reward).toContainText("＋25 G");
       await expect(reward).toContainText("討伐 3体＋15 G");
       await expect(reward).toContainText("初攻略ボーナス＋10 G");
+      expect(await harvestTop()).toBeCloseTo(beforeReward, 0);
       await page.screenshot({
         path: test.info().outputPath("first-clear.png"),
       });
@@ -150,15 +156,82 @@ for (const mobile of [false, true]) {
     });
   });
 }
-test("無人で敗北したら資金を維持し再挑戦", async ({ page }) => {
+test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて再出撃", async ({
+  page,
+}) => {
+  const game = initial();
+  Object.assign(game, { best: 1, wave: 2, money: "74", tutorial: "manual" });
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save"))
+        localStorage.setItem("sprout-legion.save", raw);
+    },
+    encode(game, Date.now()),
+  );
   await page.goto("/");
-  await page.getByRole("button", { name: "出撃", exact: true }).click();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("出撃").click();
   await expect(page.locator("footer")).toContainText("敗北", {
     timeout: 35000,
   });
-  await expect(page.locator("strong")).toHaveText("50 G");
-  await page.getByRole("button", { name: "出撃", exact: true }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("敗北");
+  await expect(status).toContainText("種まき");
+  await expect(status).not.toContainText("初勝利");
+  await expect(page.locator("strong")).toHaveText("74 G");
+  await expect(button("出撃")).toBeDisabled();
+  await button("前のWave").click();
+  await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
+  await expect(button("出撃")).toBeDisabled();
+
+  await button("農場").click();
+  const box = (await page.locator("canvas").boundingBox())!;
+  const zoom = box.height / 256;
+  const plot = () => page.mouse.click(box.x + 112 * zoom, box.y + 112 * zoom);
+  await button("種まき").click();
+  await plot();
+  await button("水やり").click();
+  await plot();
+  await expect(status).toContainText("収穫", { timeout: 10000 });
+  await button("収穫").click();
+  await plot();
+  await expect(button("出撃")).toBeEnabled();
+  await button("出撃").click();
   await expect(page.locator("footer")).toContainText("門 12/12");
+});
+
+test("スマホの連続収穫中はカメラが移動せず4体を収穫できる", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 360, height: 740 },
+  });
+  const game = initial();
+  for (const plot of game.plots) plot.stage = "ready";
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save"))
+        localStorage.setItem("sprout-legion.save", raw);
+    },
+    encode(game, Date.now()),
+  );
+  await page.goto("/");
+  const canvas = page.locator("canvas");
+  await expect(canvas).toBeVisible();
+  await page.getByRole("button", { name: "収穫", exact: true }).tap();
+  const box = (await canvas.boundingBox())!;
+  const zoom = box.height / 256;
+  for (let i = 0; i < 4; i++) {
+    if (i) await page.waitForTimeout(400);
+    await page.touchscreen.tap(
+      box.x + box.width / 2 + (i % 2 ? 16 : -16) * zoom,
+      box.y + (112 + 32 * Math.floor(i / 2)) * zoom,
+    );
+    await expect(page.locator("header")).toContainText(`軍団 ${i + 1}/12`);
+  }
+  await page.close();
 });
 
 test("手動で雇用費を稼ぎ、3職種による栽培・出撃と研究を確認", async ({
@@ -670,6 +743,7 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
     const key = "sprout-legion.save";
     const data = JSON.parse(localStorage.getItem(key)!);
     Object.assign(data.state, { wave: 10, best: 10, tutorial: "skip" });
+    data.state.plots[0].stage = "ready";
     localStorage.setItem(key, JSON.stringify(data));
   });
   await page.reload();
@@ -685,7 +759,17 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
   await expect(page.getByRole("button", { name: "次のWave" })).toBeDisabled();
   await page.getByRole("button", { name: "前のWave" }).tap();
   await expect(label).toHaveText("Wave 1-10");
-  await page.getByRole("button", { name: "出撃", exact: true }).tap();
+  const sortie = page.getByRole("button", { name: "出撃", exact: true });
+  await expect(sortie).toBeDisabled();
+  await page.getByRole("button", { name: "農場", exact: true }).tap();
+  await page.getByRole("button", { name: "収穫", exact: true }).tap();
+  const box = (await page.locator("canvas").boundingBox())!;
+  const zoom = box.height / 256;
+  await page.touchscreen.tap(
+    box.x + box.width / 2 - 16 * zoom,
+    box.y + 112 * zoom,
+  );
+  await sortie.tap();
   await expect(page.getByRole("button", { name: "前のWave" })).toBeDisabled();
   await expect(page.locator("footer")).toContainText("戦闘中");
   expect(

@@ -15,6 +15,7 @@ import { command, initial, rescue, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
 import {
   farm,
+  stepMs,
   gate,
   crops,
   housing,
@@ -49,13 +50,22 @@ function hint() {
       : "戦場の素材枠不足　光る素材を回収するか、消滅を待ってください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1-1 に再挑戦";
   const step = guidance(s);
+  if (s.result === "lost")
+    return (
+      "敗北。 " +
+      (step?.text ??
+        (s.units.length
+          ? "左右でWaveを選び、出撃できます。"
+          : "農場で仲間を育てましょう。"))
+    );
   if (step) return step.text;
   if (s.clock < s.noticeUntil) return s.notice;
   const blocked = s.workers.find((w) => w.blocked);
   if (blocked) return blocked.blocked;
-  if (s.result === "lost")
-    return "敗北。左右で Wave を選び、仲間をためてから出撃できます";
-  if (s.preparing) return "準備中。仲間を育て、出撃するタイミングを選べます";
+  if (s.preparing)
+    return s.units.length
+      ? "準備中。出撃するタイミングを選べます"
+      : "準備中。農場で仲間を育てましょう";
   if (s.result === "won")
     return s.repeat
       ? "勝利！ まもなく再出撃"
@@ -121,6 +131,7 @@ const snapshot = () =>
     visibleReward(),
     s.result,
     s.preparing,
+    Math.ceil((s.restart * stepMs) / 1000),
     s.repeat,
     s.workers.map((w) => [w.id, w.job, w.target, !!w.work, w.blocked]),
     s.unlocked,
@@ -289,6 +300,15 @@ function App() {
           </div>
         </div>
         <div id="world" />
+        {reward && (
+          <BattleReward
+            reward={reward}
+            dismiss={() => {
+              lastReward = null;
+              update();
+            }}
+          />
+        )}
       </article>
       {building && (
         <Construction
@@ -343,7 +363,7 @@ function App() {
           {session.report}　×
         </button>
       )}
-      <aside>
+      <aside className="game-guide">
         <span role="status">
           {building && s.clock >= until
             ? "ドラッグで地図を移動・タップでマスを選択"
@@ -361,15 +381,6 @@ function App() {
           </button>
         )}
       </aside>
-      {reward && (
-        <BattleReward
-          reward={reward}
-          dismiss={() => {
-            lastReward = null;
-            update();
-          }}
-        />
-      )}
       <footer>
         <section>
           <h2>

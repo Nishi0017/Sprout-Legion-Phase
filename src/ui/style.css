@@ -100,6 +100,7 @@ aside {
   text-align: center;
 }
 footer {
+  align-items: flex-start;
   margin-top: 15px;
   gap: 16px;
 }
@@ -618,7 +619,14 @@ button:focus-visible {
 }
 
 .battle-reward {
-  margin-top: 6px;
+  position: absolute;
+  z-index: 1;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
   border: 1px solid #a87e3d;
   border-radius: 10px;
   background: #233c44;
@@ -641,6 +649,7 @@ button:focus-visible {
   color: #ffdc83;
 }
 .reward-title button {
+  pointer-events: auto;
   min-width: 44px;
   height: 44px;
   background: #354c55;
@@ -679,11 +688,6 @@ button:focus-visible {
   width: 0;
   height: 10px;
   accent-color: #eb716e;
-}
-@media (max-height: 500px) and (orientation: landscape) {
-  .battle-reward {
-    grid-column: span 2;
-  }
 }
 
 .construction-map .map-controls {
@@ -944,4 +948,14 @@ button:focus-visible {
 }
 .records .economy-card-row dd {
   text-align: right;
+}
+
+.game-guide {
+  min-height: 52px;
+}
+
+.wave-countdown {
+  margin-left: 6px;
+  color: #ffdc83;
+  font-variant-numeric: tabular-nums;
 }
