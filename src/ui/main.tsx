@@ -135,6 +135,10 @@ function App() {
     null,
   );
   const [mapCrop, setMapCrop] = useState<Crop | null>(null);
+  function chooseMapCrop(crop: Crop) {
+    setMapCrop(crop);
+    scene.selectBeds((indices) => send({ type: "planBeds", crop, indices }));
+  }
   const guide = guidance(s);
   const mark = (target: string) =>
     guide?.target === target ? "suggest" : undefined;
@@ -192,7 +196,7 @@ function App() {
           <small>最高 {s.best ? waveLabel(s.best) : "—"}</small>
         </div>
       </header>
-      <article>
+      <article className={mapCrop ? "crop-edit-map" : undefined}>
         <div id="world" />
         <nav>
           <button onClick={() => scene.focusMap(false)}>農場</button>
@@ -220,6 +224,38 @@ function App() {
           <button onClick={() => open("save")}>保存・案内</button>
         </div>
       </article>
+      {mapCrop && (
+        <div
+          className="crop-edit-toolbar"
+          role="group"
+          aria-label="栽培範囲指定"
+        >
+          <b>栽培範囲指定中</b>
+          <div
+            className="crop-edit-choices"
+            role="group"
+            aria-label="植える種類"
+          >
+            {s.unlocked.map((crop) => (
+              <button
+                key={crop}
+                aria-pressed={mapCrop === crop}
+                onClick={() => chooseMapCrop(crop)}
+              >
+                {crops[crop].name}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              scene.selectBeds(null);
+              setMapCrop(null);
+            }}
+          >
+            範囲指定を終了
+          </button>
+        </div>
+      )}
       {session.report && (
         <button
           className="report"
@@ -237,17 +273,7 @@ function App() {
             ? `${crops[mapCrop].name}を指定。農場をドラッグ、1マスならタップ`
             : hint()}
         </span>
-        {mapCrop && (
-          <button
-            onClick={() => {
-              scene.selectBeds(null);
-              setMapCrop(null);
-            }}
-          >
-            範囲指定を終了
-          </button>
-        )}
-        {guide && (
+        {guide && !mapCrop && (
           <button
             className="skip"
             aria-label="チュートリアルをスキップ"
@@ -336,11 +362,8 @@ function App() {
                   send={send}
                   selectOnMap={(crop) => {
                     open(null);
-                    setMapCrop(crop);
                     scene.focusMap(false);
-                    scene.selectBeds((indices) =>
-                      send({ type: "planBeds", crop, indices }),
-                    );
+                    chooseMapCrop(crop);
                   }}
                 />
               )}

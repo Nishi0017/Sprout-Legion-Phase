@@ -214,7 +214,9 @@ export class MapScene extends Phaser.Scene {
         sprite = this.add.sprite(x, y, texture);
         this.sprites.set(key, sprite);
       }
-      sprite.setTexture(texture).setPosition(Math.round(x), Math.round(y));
+      return sprite
+        .setTexture(texture)
+        .setPosition(Math.round(x), Math.round(y));
     };
     const g = this.bars.clear();
     if (this.selection) {
@@ -234,7 +236,7 @@ export class MapScene extends Phaser.Scene {
       g.fillStyle(0x292342).fillRect(x - 13, y, 26, 4);
       g.fillStyle(color).fillRect(x - 12, y + 1, Math.ceil(24 * ratio), 2);
     };
-    const stage = guidance(s)?.stage;
+    const stage = this.applyBeds ? undefined : guidance(s)?.stage;
     s.plots.forEach((p, i) => {
       const x = pixel(plots[i][0]),
         y = pixel(plots[i][1]);
@@ -252,6 +254,18 @@ export class MapScene extends Phaser.Scene {
       }
       if (p.stage === "ready")
         image("tile" + i, p.crop, x, y + Math.sin(time / 180));
+      if (this.applyBeds) {
+        const planted = p.stage !== "empty";
+        image(
+          "plan" + p.tile,
+          p.plan,
+          x + (planted ? 8 : 0),
+          y - (planted ? 8 : 0),
+        )
+          .setAlpha(planted ? 0.7 : 0.52)
+          .setScale(planted ? 0.48 : 0.8)
+          .setDepth(4);
+      }
     });
     for (const b of s.sites) {
       const p = b.batch;

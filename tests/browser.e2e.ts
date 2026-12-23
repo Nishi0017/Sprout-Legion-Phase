@@ -621,9 +621,9 @@ test("スマホで満杯時の回収を拒否し、売却後に光る素材と�
   await page.close();
 });
 
-test("スマホで空き地からドラッグして触れた畑だけ一括指定", async ({
+test("スマホで空き地を含む栽培指定、種類切替、畑の表示更新", async ({
   browser,
-}) => {
+}, testInfo) => {
   const page = await browser.newPage({
     hasTouch: true,
     viewport: { width: 390, height: 844 },
@@ -640,9 +640,40 @@ test("スマホで空き地からドラッグして触れた畑だけ一括指�
   await page.reload();
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
+  const canvas = page.locator("canvas");
+  const bedImage = () =>
+    canvas.evaluate((el) => {
+      const source = el as HTMLCanvasElement,
+        zoom = source.height / 256;
+      const sample = document.createElement("canvas");
+      sample.width = sample.height = 24;
+      sample
+        .getContext("2d")!
+        .drawImage(
+          source,
+          source.width / 2 - 28 * zoom,
+          100 * zoom,
+          24 * zoom,
+          24 * zoom,
+          0,
+          0,
+          24,
+          24,
+        );
+      return sample.toDataURL();
+    });
+  const beforeMode = await bedImage();
   await tap("栽培設定");
   await tap("マッシュを選択");
   await tap("マップで栽培範囲を指定");
+  await expect(page.locator(".crop-edit-map")).toBeVisible();
+  const picker = page.getByRole("group", { name: "植える種類" });
+  await expect(picker.getByRole("button", { name: "ソーン" })).toHaveCount(0);
+  await expect(
+    picker.getByRole("button", { name: "マッシュ" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(bedImage).not.toBe(beforeMode);
+  const slimeImage = await bedImage();
   const box = (await page.locator("canvas").boundingBox())!,
     zoom = box.height / 256;
   const x = (worldX: number) => box.x + box.width / 2 + (worldX - 128) * zoom;
@@ -666,6 +697,17 @@ test("スマホで空き地からドラッグして触れた畑だけ一括指�
     ),
   );
   expect(plans).toEqual(["mash", "slime", "mash", "slime"]);
+  await expect.poll(bedImage).not.toBe(slimeImage);
+  await picker.getByRole("button", { name: "スライム", exact: true }).tap();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    picker.getByRole("button", { name: "スライム" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.touchscreen.tap(x(112), y(112));
+  await expect.poll(bedImage).toBe(slimeImage);
+  await page.screenshot({ path: testInfo.outputPath("crop-mode.png") });
   await tap("範囲指定を終了");
+  await expect(page.locator(".crop-edit-map")).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
   await page.close();
 });
