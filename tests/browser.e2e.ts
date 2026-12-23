@@ -865,3 +865,81 @@ test("PCの農場で配置をプレビューし、資金不足を表示してか
   await clickTile(2, 1);
   await expect(build).toContainText("道路 Lv.1");
 });
+
+test("農場の施設強化と時代研究で外観が更新される", async ({
+  browser,
+}, testInfo) => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  await page.goto("/");
+  const canvas = page.locator("canvas");
+  await canvas.waitFor();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const key = "sprout-legion.save",
+      data = JSON.parse(localStorage.getItem(key)!);
+    const s = data.state;
+    Object.assign(s, {
+      money: "500",
+      best: 3,
+      advanced: true,
+      unlocked: ["slime", "mash"],
+      tutorial: "skip",
+    });
+    Object.assign(s.lab, { scientist: true, points: 18 });
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  const roof = () =>
+    canvas.evaluate((el) => {
+      const source = el as HTMLCanvasElement,
+        zoom = source.height / 256;
+      const sample = document.createElement("canvas");
+      sample.width = sample.height = 24;
+      sample
+        .getContext("2d")!
+        .drawImage(
+          source,
+          source.width / 2 + (36 - 128) * zoom,
+          128 * zoom,
+          24 * zoom,
+          24 * zoom,
+          0,
+          0,
+          24,
+          24,
+        );
+      return sample.toDataURL();
+    });
+  const village = await roof();
+  await tap("建設");
+  await tapFarmTile(page, 33);
+  await tap("強化 160 G");
+  await tap("建設を終了");
+  await expect.poll(roof).not.toBe(village);
+  const upgraded = await roof();
+  await tap("経営");
+  await tap("研究");
+  await tap("生命研究所へ");
+  await tap("魔法農業へ進む 3 pt");
+  await tap("閉じる");
+  await expect.poll(roof).not.toBe(upgraded);
+  const magic = await roof();
+  await tap("経営");
+  await tap("研究");
+  await tap("生命研究所へ");
+  await tap("魔導産業へ進む 6 pt");
+  await tap("未来生命工学へ進む 9 pt");
+  await tap("閉じる");
+  await expect.poll(roof).not.toBe(magic);
+  await page.screenshot({ path: testInfo.outputPath("future-farm.png") });
+  const future = await roof();
+  await page.reload();
+  await expect.poll(roof).toBe(future);
+  await page.close();
+});

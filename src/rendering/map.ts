@@ -1,3 +1,5 @@
+import { FarmMotion } from "./farmMotion";
+import { landscapeAge, landscapeTheme } from "./landscape";
 import { BattleEffects } from "./battleEffects";
 import type { Victory } from "../core/battleEvents";
 import { economy, type Building } from "../content/rules";
@@ -18,10 +20,16 @@ type ConstructionView = {
 };
 
 export class MapScene extends Phaser.Scene {
-  private revision = 0;
+  private artworkRevision = -1;
+  private artworkAge = -1;
+  private farmMotion!: FarmMotion;
+  private readonly motionPreference = matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  );
   private timer = 0;
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private effects!: BattleEffects;
+  private shadows!: Phaser.GameObjects.Graphics;
   private groundDrops!: Phaser.GameObjects.Graphics;
   private bars!: Phaser.GameObjects.Graphics;
   private last = new Map<number, [number, number]>();
@@ -77,9 +85,11 @@ export class MapScene extends Phaser.Scene {
     super("map");
   }
   create() {
-    artwork(this, this.state);
+    this.farmMotion = new FarmMotion(this);
+    this.refreshLandscape();
     this.add.image(0, 0, "ground").setOrigin(0).setDepth(-2);
     this.groundDrops = this.add.graphics().setDepth(-1);
+    this.shadows = this.add.graphics().setDepth(-0.5);
     this.bars = this.add.graphics().setDepth(5);
     this.effects = new BattleEffects(this);
     this.cameras.main.setBounds(0, 0, 768, 768);
@@ -87,6 +97,16 @@ export class MapScene extends Phaser.Scene {
     this.scale.on("resize", () => this.focusMap(false, false));
     this.inputHandlers();
   }
+  private refreshLandscape() {
+    const age = landscapeAge(this.state);
+    if (this.artworkRevision === this.state.revision && this.artworkAge === age)
+      return;
+    artwork(this, this.state);
+    this.farmMotion.reset(this.state);
+    this.artworkRevision = this.state.revision;
+    this.artworkAge = age;
+  }
+
   focusMap(battle: boolean, manual = true) {
     if (manual) this.cancelFollow();
     const c = this.cameras.main;
@@ -243,10 +263,14 @@ export class MapScene extends Phaser.Scene {
       this.timer -= stepMs;
       this.refresh();
     }
-    if (this.revision !== s.revision) {
-      artwork(this, s);
-      this.revision = s.revision;
-    }
+    this.refreshLandscape();
+    const reducedMotion = this.motionPreference.matches;
+    this.farmMotion.render(
+      time,
+      this.cameras.main.worldView,
+      landscapeTheme(this.artworkAge),
+      reducedMotion,
+    );
     const leader = s.units[0];
     if (s.tutorial === "follow" && leader && s.result === "fight") {
       const c = this.cameras.main;
@@ -274,6 +298,7 @@ export class MapScene extends Phaser.Scene {
         .setPosition(Math.round(x), Math.round(y));
     };
     const g = this.bars.clear();
+    const shadow = this.shadows.clear().fillStyle(0x2b3432, 0.22);
     if (this.selection) {
       const { start, end } = this.selection;
       const x = Math.min(start.x, end.x),
@@ -302,7 +327,7 @@ export class MapScene extends Phaser.Scene {
         if (preview)
           image(
             "build-preview",
-            buildingTexture(preview.kind),
+            buildingTexture(preview.kind, this.artworkAge),
             ...(coordinates(tile).map(pixel) as [number, number]),
           )
             .setDepth(4)
@@ -330,15 +355,30 @@ export class MapScene extends Phaser.Scene {
         g.lineStyle(2, 0xffe351).strokeRect(x - 14, y - 14, 28, 28);
       }
       if (p.stage === "seed") {
-        g.fillStyle(0x493041).fillRect(x - 5, y - 4, 10, 9);
-        g.fillStyle(0xffe891).fillRect(x - 3, y - 3, 6, 6);
+        g.fillStyle(0x4c3c38).fillRect(x - 7, y - 4, 14, 8);
+        g.fillStyle(0xffd574)
+          .fillRect(x - 5, y - 2, 3, 3)
+          .fillRect(x + 2, y - 3, 3, 3)
+          .fillRect(x + 1, y + 1, 2, 2);
       }
       if (p.stage === "wet") {
         image("tile" + i, "leaves", x, y);
+        g.fillStyle(0x87dbef)
+          .fillRect(x - 10, y + 2, 2, 3)
+          .fillRect(x + 8, y + 4, 2, 2);
         bar(x, y + 9, 1 - p.left / p.growth, 0x75ddff);
       }
-      if (p.stage === "ready")
-        image("tile" + i, p.crop, x, y + Math.sin(time / 180));
+      if (p.stage === "ready") {
+        image(
+          "tile" + i,
+          p.crop,
+          x,
+          y + (reducedMotion ? 0 : Math.sin(time / 180)),
+        );
+        g.lineStyle(1, 0xffdc7d)
+          .lineBetween(x + 7, y - 10, x + 13, y - 10)
+          .lineBetween(x + 10, y - 13, x + 10, y - 7);
+      }
       if (this.applyBeds) {
         const planted = p.stage !== "empty";
         image(
@@ -361,7 +401,7 @@ export class MapScene extends Phaser.Scene {
           "catch" + b.tile,
           p.ready[0],
           x,
-          y - 5 + Math.sin(time / 175) * 2,
+          y - 5 + (reducedMotion ? 0 : Math.sin(time / 175) * 2),
         );
       if (p.remaining)
         bar(
@@ -381,8 +421,11 @@ export class MapScene extends Phaser.Scene {
         Math.floor(w.tile / 8) +
           (Math.floor(w.next / 8) - Math.floor(w.tile / 8)) * t,
       );
-      const bob = Math.sin(time / (w.work ? 55 : w.progress ? 85 : 310) + w.id);
+      const bob = reducedMotion
+        ? 0
+        : Math.sin(time / (w.work ? 72 : w.progress ? 88 : 310) + w.id);
       const dx = w.job === "water" ? -4 : w.job === "plant" ? 4 : 0;
+      shadow.fillEllipse(x + dx, y + 11, 15, 4);
       image(
         "worker" + w.id,
         w.job,
@@ -401,8 +444,30 @@ export class MapScene extends Phaser.Scene {
           harvest: 0xff8966,
         }[w.job];
         g.lineStyle(2, color).strokeRect(tx * 32 + 2, ty * 32 + 2, 28, 28);
-        if (w.work)
-          g.fillStyle(color).fillCircle((pixel(tx) + x) / 2, y + bob * 4, 3);
+        if (w.work) {
+          const targetX = pixel(tx),
+            targetY = pixel(ty);
+          const direction = targetX < x ? -1 : 1;
+          const toolX = Math.round(x + direction * 10),
+            toolY = Math.round(y + 3 + bob * 4);
+          g.lineStyle(2, 0x664635).lineBetween(
+            x + direction * 5,
+            y + 6,
+            toolX,
+            toolY,
+          );
+          g.fillStyle(color).fillRect(toolX - 2, toolY - 2, 5, 3);
+          const phase = reducedMotion ? 1 : Math.floor(time / 90) % 4;
+          if (w.job === "water" || w.job === "pond" || w.job === "pier") {
+            g.fillStyle(0x91e9ef, 0.85)
+              .fillRect(targetX - 4, targetY - 6 + phase, 2, 3)
+              .fillRect(targetX + 4, targetY - 2 + phase, 2, 2);
+          } else {
+            g.fillStyle(color, 0.85)
+              .fillRect(targetX - 3 - phase, targetY - 2 - phase, 2, 2)
+              .fillRect(targetX + 3 + phase, targetY + 2 - phase, 2, 2);
+          }
+        }
       }
     }
     const cart = s.cart;
@@ -443,6 +508,13 @@ export class MapScene extends Phaser.Scene {
           Math.sin(time / 116 + i) * 2,
       );
       const { shift, flash } = this.effects.pose(u.id, time);
+      if (u.x >= gate.x || u.home === undefined)
+        shadow.fillEllipse(
+          x + shift,
+          y + 10,
+          !ally && bossWave(s.wave) ? 37 : 22,
+          5,
+        );
       const sprite = image(String(u.id), ally ? u.crop : "enemy", x + shift, y);
       sprite.setScale(!ally && bossWave(s.wave) ? 1.7 : 1);
       sprite.setAlpha(flash ? 0.62 : 1);

@@ -1,4 +1,5 @@
-import { buildings, type Building } from "../content/rules";
+import { landscapeAge, landscapeTheme, terrain, type Theme } from "./landscape";
+import { buildings, economy, type Building } from "../content/rules";
 const palette: Record<string, string> = {
   k: "#292342",
   w: "#fff4dc",
@@ -97,27 +98,53 @@ function paintBuilding(
   kind: Building,
   x: number,
   y: number,
+  theme: Theme,
   level = 1,
+  exits: boolean[] = [],
 ) {
   const rect = (x: number, y: number, w: number, h: number, color: string) => {
     ctx.fillStyle = color;
     ctx.fillRect(x, y, w, h);
   };
   if (kind === "bed") {
-    rect(x, y, 32, 32, "#fff19b");
-    rect(x + 1, y + 1, 30, 30, "#753f35");
-    rect(x + 3, y + 3, 26, 24, "#bb7046");
+    const edging = level > 1 ? theme.trim : "#9e7352";
+    rect(x + 1, y + 1, 30, 30, "#4c4139");
+    rect(x + 2, y + 2, 28, 28, edging);
+    rect(x + 4, y + 4, 24, 24, "#815336");
     for (let j = 0; j < 3; j++) {
-      rect(x + 6, y + 6 + 7 * j, 20, 4, "#e69b5d");
-      rect(x + 6, y + 9 + 7 * j, 20, 2, "#935336");
+      rect(x + 6, y + 6 + 7 * j, 20, 4, "#b78155");
+      rect(x + 6, y + 9 + 7 * j, 20, 1, "#634634");
+      rect(x + 9 + j * 3, y + 6 + 7 * j, 4, 1, "#ce9763");
+    }
+    if (level === 3) {
+      for (const off of [2, 27])
+        for (const side of [2, 27]) rect(x + off, y + side, 3, 3, "#ebcf9d");
     }
   } else if (kind === "road") {
-    rect(x, y, 32, 32, "#e8bd7d");
+    const paving = (inset: number, color: string) => {
+      const top = exits[0] ? 0 : inset;
+      const right = exits[1] ? 32 : 32 - inset;
+      const bottom = exits[2] ? 32 : 32 - inset;
+      const left = exits[3] ? 0 : inset;
+      const width = 32 - inset * 2;
+      rect(x + left, y + inset, right - left, width, color);
+      rect(x + inset, y + top, width, bottom - top, color);
+    };
+    paving(5, theme.curb);
+    paving(6, theme.road);
     for (let j = 0; j < 3; j++)
-      rect(x + 3 + j * 9, y + 6 + (j % 2) * 16, 6, 3, "#cf9959");
+      rect(x + 9 + j * 5, y + 9 + (j % 2) * 11, 3, 1, theme.trim);
+    if (level > 1) {
+      for (let j = 0; j < 3; j++) {
+        rect(x + 7, y + 9 + j * 7, 18, 1, theme.curb);
+        rect(x + 12 + (j % 2) * 6, y + 6 + j * 7, 1, 3, theme.curb);
+      }
+    }
+    if (level === 3) rect(x + 14, y + 14, 3, 3, theme.trim);
   }
   if (kind === "ranch" || kind === "pond" || kind === "pier") {
-    rect(x + 1, y + 1, 30, 30, "#514157");
+    rect(x + 1, y + 1, 30, 30, theme.shadow);
+    if (level > 1) rect(x + 2, y + 2, 28, 28, theme.trim);
     rect(x + 3, y + 3, 26, 26, kind === "ranch" ? "#9dc85b" : "#48aad5");
     if (kind === "ranch") {
       for (let j = 0; j < 3; j++) {
@@ -132,9 +159,20 @@ function paintBuilding(
           rect(x + 2 + j * 5, y + 14, 4, 10, "#975437");
     }
   }
+  if ((kind === "pond" || kind === "pier") && level > 1) {
+    rect(x + 3, y + 23, 26, 4, theme.trim);
+    if (level === 3)
+      for (const offset of [5, 25]) rect(x + offset, y + 4, 3, 22, theme.trim);
+  }
+  if (kind === "ranch" && level > 1) {
+    rect(x + 6, y + 16, 11, 10, "#694736");
+    rect(x + 5, y + 14, 13, 5, theme.house);
+    if (level === 3) rect(x + 20, y + 16, 6, 9, theme.trim);
+  }
   if (kind === "house" || kind === "store") {
     const store = kind === "store";
-    rect(x + 2, y + 9, 28, 22, "#65404a");
+    rect(x + 2, y + 9, 28, 22, "#55454b");
+    if (level > 1) rect(x + 23, y + 2, 5, 10, theme.trim);
     rect(x + 4, y + 10, 24, 18, "#ffdf9c");
     for (let k = 0; k < 5; k++) {
       rect(x + 8 - k * 2, y + k * 2 + 1, 16 + k * 4, 4, "#52374c");
@@ -143,8 +181,13 @@ function paintBuilding(
         y + k * 2,
         14 + k * 4,
         3,
-        store ? "#4d92b8" : "#e36545",
+        store ? theme.store : theme.house,
       );
+    }
+    rect(x + 3, y + 12, 26, 2, theme.trim);
+    if (level === 3) {
+      rect(x + 12, y + 5, 8, 8, theme.shadow);
+      rect(x + 14, y + 7, 4, 4, theme.accent);
     }
     rect(x + (store ? 6 : 12), y + 16, store ? 20 : 8, 14, "#694135");
     if (store) {
@@ -153,10 +196,10 @@ function paintBuilding(
       for (const left of [5, 22]) rect(x + left, y + 16, 5, 6, "#73c8de");
     }
   }
-  for (let i = 1; i < level; i++) rect(x + i * 5, y + 2, 4, 4, "#fff278");
 }
 
-export const buildingTexture = (kind: Building) => "build-" + kind;
+export const buildingTexture = (kind: Building, age: number) =>
+  `build-${kind}-${age}`;
 
 export function artwork(scene: Phaser.Scene, s: State) {
   const texture = scene.textures.exists("ground")
@@ -167,85 +210,53 @@ export function artwork(scene: Phaser.Scene, s: State) {
     ctx.fillStyle = c;
     ctx.fillRect(x, y, w, h);
   }
-  let seed = 72;
-  function random(n: number) {
-    seed = (seed * 16807) % 2147483647;
-    return Math.floor((seed / 2147483647) * n);
-  }
-  for (let j = 0; j < 24; j++)
-    for (let i = 0; i < 24; i++) {
-      const x = i * 32,
-        y = j * 32;
-      const field = i < 8;
-      const path = (j === 4 && i >= 5) || (i === 8 && j < 8);
-      rect(
-        x,
-        y,
-        32,
-        32,
-        path
-          ? "#edbc78"
-          : field
-            ? ["#91c668", "#99ce69"][random(2)]
-            : ["#d5aa66", "#dcb26a"][random(2)],
-      );
-      for (let a = 0; a < 11; a++) {
-        const u = x + random(30),
-          v = y + random(30);
-        rect(
-          u,
-          v,
-          3,
-          2,
-          field
-            ? random(2)
-              ? "#acd873"
-              : "#79b85c"
-            : random(2)
-              ? "#f0c780"
-              : "#cc995e",
-        );
-        if (field && !random(6)) {
-          rect(u, v, 2, 3, "#528e53");
-          rect(u - 1, v - 1, 4, 2, random(2) ? "#fff3b3" : "#ff926e");
-        }
-      }
-    }
-  rect(0, s.lots * 256, 256, 768 - s.lots * 256, "#346451");
-  for (let i = 0; i < s.lots * 64; i++) {
-    const x = (i % 8) * 32,
-      y = Math.floor(i / 8) * 32;
-    rect(x, y, 32, 1, "#779f53");
-    rect(x, y, 1, 32, "#779f53");
-  }
-  for (let x = 290; x < 760; x += 28)
-    for (const y of [12 + random(38), 220 + random(20)]) {
-      rect(x - 4, y, 21, 9, "#ad7855");
-      rect(x, y - 7, 14, 13, "#835659");
-      rect(x, y - 7, 12, 8, "#af7770");
-      rect(x + 2, y - 9, 9, 4, "#e29b78");
-    }
+  const age = landscapeAge(s);
+  const theme = landscapeTheme(age);
+  terrain(rect, s, theme);
+  rect(256, 118, 34, 24, theme.curb);
+  rect(256, 121, 34, 18, theme.road);
   for (const y of [111, 178]) {
     rect(259, y - 14, 26, 30, "#514157");
     rect(261, y - 12, 22, 24, "#91869a");
     for (let j = 0; j < 3; j++) rect(259 + j * 10, y - 17, 6, 9, "#dbd1b9");
     rect(269, y - 4, 6, 10, "#40324b");
     rect(270, y - 42, 3, 28, "#61463d");
-    rect(273, y - 42, 19, 13, "#be3949");
-    rect(278, y - 39, 6, 6, "#ffe795");
+    rect(273, y - 42, 19, 13, theme.house);
+    rect(278, y - 39, 6, 6, theme.accent);
   }
 
+  const roads = new Set(
+    s.sites.filter((site) => site.kind === "road").map((site) => site.tile),
+  );
   for (const { tile, kind, level } of s.sites) {
     const [x, y] = point(tile);
-    paintBuilding(ctx, kind, x * 32, y * 32, level);
+    const exits =
+      kind === "road"
+        ? [
+            roads.has(tile - 8),
+            x < 7 && (roads.has(tile + 1) || tile + 1 === economy.exit),
+            roads.has(tile + 8),
+            x > 0 && roads.has(tile - 1),
+          ]
+        : [];
+    paintBuilding(ctx, kind, x * 32, y * 32, theme, level, exits);
   }
+  const [gateX, gateY] = point(economy.exit);
+  paintBuilding(ctx, "road", gateX * 32, gateY * 32, theme, 1, [
+    false,
+    true,
+    false,
+    true,
+  ]);
   texture.refresh();
-  if (scene.textures.exists("enemy")) return;
   for (const kind of Object.keys(buildings) as Building[]) {
-    const preview = scene.textures.createCanvas(buildingTexture(kind), 32, 32)!;
-    paintBuilding(preview.context, kind, 0, 0);
+    const key = buildingTexture(kind, age);
+    if (scene.textures.exists(key)) continue;
+    const preview = scene.textures.createCanvas(key, 32, 32)!;
+    paintBuilding(preview.context, kind, 0, 0, theme);
     preview.refresh();
   }
+  if (scene.textures.exists("enemy")) return;
   for (const [key, rows] of Object.entries({
     ranch: worker("g"),
     pond: worker("v"),
