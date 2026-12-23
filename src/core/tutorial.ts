@@ -58,7 +58,7 @@ export function guidance(s: State) {
   if (s.held.length && !s.units.length)
     return {
       target: "economy",
-      text: "経営 → 建設で畑の取り置きを減らすと出撃",
+      text: "農場マップの「建設」で畑の取り置きを減らすと出撃",
     };
   return {
     target: "plant",

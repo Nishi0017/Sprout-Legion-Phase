@@ -1,3 +1,4 @@
+import { Construction } from "./Construction";
 import { BattleReward } from "./BattleReward";
 import type { Victory } from "../core/battleEvents";
 import { collectionFull } from "../core/drops";
@@ -122,7 +123,7 @@ const snapshot = () =>
   ]);
 let update = () => {};
 function send(action: Parameters<typeof command>[1]) {
-  if (session.status !== "playing") return;
+  if (session.status !== "playing") return false;
   message = command(s, action);
   if (!message) {
     if (action.type !== "skipGuide" && action.type !== "stopFollow")
@@ -131,6 +132,7 @@ function send(action: Parameters<typeof command>[1]) {
   }
   until = message ? s.clock + 24 : 0;
   update();
+  return !message;
 }
 const scene = new MapScene(
   s,
@@ -149,8 +151,10 @@ function App() {
   const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
     null,
   );
+  const [building, setBuilding] = useState(false);
   const [mapCrop, setMapCrop] = useState<Crop | null>(null);
   function chooseMapCrop(crop: Crop) {
+    setBuilding(false);
     setMapCrop(crop);
     scene.selectBeds((indices) => send({ type: "planBeds", crop, indices }));
   }
@@ -218,34 +222,64 @@ function App() {
           <small>最高 {s.best ? waveLabel(s.best) : "—"}</small>
         </div>
       </header>
-      <article className={mapCrop ? "crop-edit-map" : undefined}>
-        <div id="world" />
-        <nav>
-          <button onClick={() => scene.focusMap(false)}>農場</button>
-          <button
-            className={mark("battle")}
-            onClick={() => scene.focusMap(true)}
-          >
-            戦場
-          </button>
-          <button aria-label="縮小" onClick={() => scene.zoomBy(0.8)}>
-            −
-          </button>
-          <button aria-label="拡大" onClick={() => scene.zoomBy(1.25)}>
-            ＋
-          </button>
-        </nav>
-        <div className="management">
-          <button className={mark("staff")} onClick={() => open("staff")}>
-            雇用 {residents(s)}/{beds(s)}
-          </button>
-          <button onClick={() => open("plan")}>栽培設定</button>
-          <button className={mark("economy")} onClick={() => open("economy")}>
-            経営
-          </button>
-          <button onClick={() => open("save")}>保存・案内</button>
+      <article
+        className={
+          building ? "construction-map" : mapCrop ? "crop-edit-map" : undefined
+        }
+      >
+        <div className="map-controls">
+          <nav>
+            <button onClick={() => scene.focusMap(false)}>農場</button>
+            <button
+              className={mark("battle")}
+              onClick={() => {
+                setBuilding(false);
+                scene.focusMap(true);
+              }}
+            >
+              戦場
+            </button>
+            <button aria-label="縮小" onClick={() => scene.zoomBy(0.8)}>
+              −
+            </button>
+            <button aria-label="拡大" onClick={() => scene.zoomBy(1.25)}>
+              ＋
+            </button>
+            <button
+              aria-pressed={building}
+              onClick={() => {
+                if (!building) {
+                  setMapCrop(null);
+                  scene.selectBeds(null);
+                  scene.focusMap(false);
+                }
+                setBuilding(!building);
+              }}
+            >
+              建設
+            </button>
+          </nav>
+          <div className="management">
+            <button className={mark("staff")} onClick={() => open("staff")}>
+              雇用 {residents(s)}/{beds(s)}
+            </button>
+            <button onClick={() => open("plan")}>栽培設定</button>
+            <button className={mark("economy")} onClick={() => open("economy")}>
+              経営
+            </button>
+            <button onClick={() => open("save")}>保存・案内</button>
+          </div>
         </div>
+        <div id="world" />
       </article>
+      {building && (
+        <Construction
+          state={s}
+          scene={scene}
+          send={send}
+          close={() => setBuilding(false)}
+        />
+      )}
       {mapCrop && (
         <div
           className="crop-edit-toolbar"
@@ -291,11 +325,13 @@ function App() {
       )}
       <aside>
         <span role="status">
-          {mapCrop && s.clock >= until
-            ? `${crops[mapCrop].name}を指定。農場をドラッグ、1マスならタップ`
-            : hint()}
+          {building && s.clock >= until
+            ? "ドラッグで地図を移動・タップでマスを選択"
+            : mapCrop && s.clock >= until
+              ? `${crops[mapCrop].name}を指定。農場をドラッグ、1マスならタップ`
+              : hint()}
         </span>
-        {guide && !mapCrop && (
+        {guide && !mapCrop && !building && (
           <button
             className="skip"
             aria-label="チュートリアルをスキップ"

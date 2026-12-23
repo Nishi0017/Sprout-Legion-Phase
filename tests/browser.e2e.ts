@@ -202,7 +202,25 @@ test("スマホで雇用・資金不足・解雇", async ({ browser }) => {
   await page.close();
 });
 
-test("スマホの経営画面で道路の建設・移動・強化・撤去、取り置きと売却", async ({
+async function tapFarmTile(
+  page: import("@playwright/test").Page,
+  tile: number,
+) {
+  const canvas = page.locator("canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  const zoom = box.height / 256;
+  const col = tile % 8,
+    row = Math.floor(tile / 8);
+  await canvas.tap({
+    position: {
+      x: box.width / 2 + ((col + 0.5) * 32 - 128) * zoom,
+      y: (row + 0.5) * 32 * zoom,
+    },
+  });
+}
+
+test("スマホの農場で道路の建設・移動・強化・撤去、取り置きと売却", async ({
   browser,
 }) => {
   const page = await browser.newPage({
@@ -212,23 +230,30 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
-  await tap("経営");
+  await tap("建設");
+  const build = page.getByRole("group", { name: "マップ建設" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await tap("道路 10 G");
+  await tapFarmTile(page, 27);
+  await expect(build).toContainText("ここには建設できません");
+  await expect(page.getByRole("button", { name: "ここに建設" })).toBeDisabled();
+  await tapFarmTile(page, 18);
+  await expect(build).toContainText("配置できます");
+  await expect(page.locator("header strong")).toHaveText("50 G");
+  await page.screenshot({ path: test.info().outputPath("construction.png") });
+  await tap("ここに建設");
+  await tap("施設の管理");
+  await tapFarmTile(page, 18);
   await tap("移動");
-  await tap("マス 2");
+  await tapFarmTile(page, 19);
   await tap("ここに移動");
   await tap("強化 10 G");
-  await expect(page.getByRole("dialog")).toContainText("道路 Lv.2");
+  await expect(build).toContainText("道路 Lv.2");
   await tap("撤去");
-  await tap("マス 28");
-  await page.getByRole("dialog").getByRole("button", { name: "＋" }).tap();
-  await tap("閉じる");
-  const box = (await page.locator("canvas").boundingBox())!;
-  const plot = () =>
-    page.touchscreen.tap(
-      box.x + box.width / 2 - box.height / 16,
-      box.y + (112 * box.height) / 256,
-    );
+  await tapFarmTile(page, 27);
+  await tap("スライムの取り置きを増やす");
+  await tap("建設を終了");
+  const plot = () => tapFarmTile(page, 27);
   await plot();
   await tap("水やり");
   await plot();
@@ -238,13 +263,12 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await tap("収穫");
   await plot();
   await expect(page.locator("header")).toContainText("軍団 0/12");
-  await tap("経営");
-  await tap("マス 28");
-  await expect(page.getByRole("dialog")).toContainText("1 / 1");
-  await page.getByRole("dialog").getByRole("button", { name: "−" }).tap();
-  await tap("在庫");
+  await tap("建設");
+  await tapFarmTile(page, 27);
+  await expect(build).toContainText("1 / 1");
+  await tap("スライムの取り置きを減らす");
+  await tap("建設を終了");
   await expect(page.locator("strong")).toHaveText("54 G", { timeout: 25000 });
-  await tap("閉じる");
   await tap("雇用 0/3");
   await tap("回収係を雇用 40 G");
   await expect(
@@ -380,16 +404,18 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
   for (const name of ["牧場研究 80 G", "池研究 90 G", "釣り場研究 100 G"])
     await tap(name);
   await tap("釣具 0 ＋3");
+  await tap("閉じる");
   await tap("建設");
   for (const [i, name] of [
     "牧場 160 G",
     "池 140 G",
     "釣り場 120 G",
   ].entries()) {
-    await tap("マス " + (i + 17));
     await tap(name);
+    await tapFarmTile(page, i + 18);
+    await tap("ここに建設");
   }
-  await tap("閉じる");
+  await tap("建設を終了");
   await tap("雇用 0/3");
   await tap("釣り人を雇用");
   await tap("閉じる");
@@ -769,4 +795,41 @@ test("攻略済みWaveは短い報酬通知を出してそのまま自動周回"
   );
   await expect(page.locator(".repeat-reward")).toHaveCount(0);
   await expect(page.locator("footer")).toContainText("戦闘中");
+});
+
+test("PCの農場で配置をプレビューし、資金不足を表示してから道路を建設", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.goto("/");
+  const canvas = page.locator("canvas");
+  await canvas.waitFor();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const clickTile = async (col: number, row: number) => {
+    await canvas.scrollIntoViewIfNeeded();
+    const box = (await canvas.boundingBox())!;
+    const zoom = box.height / 256;
+    await page.mouse.click(
+      box.x + (col + 0.5) * 32 * zoom,
+      box.y + (row + 0.5) * 32 * zoom,
+    );
+  };
+  await button("建設").click();
+  await button("住宅 160 G").click();
+  await clickTile(2, 1);
+  const build = page.getByRole("group", { name: "マップ建設" });
+  await expect(build).toContainText("資金が不足しています");
+  await expect(button("ここに建設")).toBeDisabled();
+  await button("道路 10 G").click();
+  await expect(build).toContainText("配置できます");
+  await button("ここに建設").click();
+  await expect(page.locator("header strong")).toHaveText("40 G");
+  await button("施設の管理").click();
+  await clickTile(2, 1);
+  await expect(build).toContainText("道路 Lv.1");
+  await page.reload();
+  await button("建設").click();
+  await clickTile(2, 1);
+  await expect(build).toContainText("道路 Lv.1");
 });

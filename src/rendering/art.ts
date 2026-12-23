@@ -1,3 +1,4 @@
+import { buildings, type Building } from "../content/rules";
 const palette: Record<string, string> = {
   k: "#292342",
   w: "#fff4dc",
@@ -91,6 +92,72 @@ function worker(color: string) {
 export const pixel = (n: number) => n * 32 + 16;
 import type { State } from "../core/game";
 import { point } from "../core/estate";
+function paintBuilding(
+  ctx: CanvasRenderingContext2D,
+  kind: Building,
+  x: number,
+  y: number,
+  level = 1,
+) {
+  const rect = (x: number, y: number, w: number, h: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  };
+  if (kind === "bed") {
+    rect(x, y, 32, 32, "#fff19b");
+    rect(x + 1, y + 1, 30, 30, "#753f35");
+    rect(x + 3, y + 3, 26, 24, "#bb7046");
+    for (let j = 0; j < 3; j++) {
+      rect(x + 6, y + 6 + 7 * j, 20, 4, "#e69b5d");
+      rect(x + 6, y + 9 + 7 * j, 20, 2, "#935336");
+    }
+  } else if (kind === "road") {
+    rect(x, y, 32, 32, "#e8bd7d");
+    for (let j = 0; j < 3; j++)
+      rect(x + 3 + j * 9, y + 6 + (j % 2) * 16, 6, 3, "#cf9959");
+  }
+  if (kind === "ranch" || kind === "pond" || kind === "pier") {
+    rect(x + 1, y + 1, 30, 30, "#514157");
+    rect(x + 3, y + 3, 26, 26, kind === "ranch" ? "#9dc85b" : "#48aad5");
+    if (kind === "ranch") {
+      for (let j = 0; j < 3; j++) {
+        rect(x + 4, y + 6 + j * 9, 24, 3, "#ab5b36");
+        rect(x + 6 + j * 9, y + 4, 3, 24, "#ffce76");
+      }
+    } else {
+      for (let j = 0; j < 3; j++)
+        rect(x + 5 + j * 5, y + 5 + j * 8, 10, 2, "#9beffd");
+      if (kind === "pier")
+        for (let j = 0; j < 4; j++)
+          rect(x + 2 + j * 5, y + 14, 4, 10, "#975437");
+    }
+  }
+  if (kind === "house" || kind === "store") {
+    const store = kind === "store";
+    rect(x + 2, y + 9, 28, 22, "#65404a");
+    rect(x + 4, y + 10, 24, 18, "#ffdf9c");
+    for (let k = 0; k < 5; k++) {
+      rect(x + 8 - k * 2, y + k * 2 + 1, 16 + k * 4, 4, "#52374c");
+      rect(
+        x + 9 - k * 2,
+        y + k * 2,
+        14 + k * 4,
+        3,
+        store ? "#4d92b8" : "#e36545",
+      );
+    }
+    rect(x + (store ? 6 : 12), y + 16, store ? 20 : 8, 14, "#694135");
+    if (store) {
+      for (let k = 0; k < 3; k++) rect(x + 8, y + 17 + 4 * k, 16, 2, "#c18751");
+    } else {
+      for (const left of [5, 22]) rect(x + left, y + 16, 5, 6, "#73c8de");
+    }
+  }
+  for (let i = 1; i < level; i++) rect(x + i * 5, y + 2, 4, 4, "#fff278");
+}
+
+export const buildingTexture = (kind: Building) => "build-" + kind;
+
 export function artwork(scene: Phaser.Scene, s: State) {
   const texture = scene.textures.exists("ground")
     ? (scene.textures.get("ground") as Phaser.Textures.CanvasTexture)
@@ -158,18 +225,6 @@ export function artwork(scene: Phaser.Scene, s: State) {
       rect(x, y - 7, 12, 8, "#af7770");
       rect(x + 2, y - 9, 9, 4, "#e29b78");
     }
-  for (const { tile } of s.plots) {
-    const [x, y] = point(tile);
-    const u = x * 32,
-      v = y * 32;
-    rect(u, v, 32, 32, "#fff19b");
-    rect(u + 1, v + 1, 30, 30, "#753f35");
-    rect(u + 3, v + 3, 26, 24, "#bb7046");
-    for (let j = 0; j < 3; j++) {
-      rect(u + 6, v + 6 + 7 * j, 20, 4, "#e69b5d");
-      rect(u + 6, v + 9 + 7 * j, 20, 2, "#935336");
-    }
-  }
   for (const y of [111, 178]) {
     rect(259, y - 14, 26, 30, "#514157");
     rect(261, y - 12, 22, 24, "#91869a");
@@ -180,58 +235,17 @@ export function artwork(scene: Phaser.Scene, s: State) {
     rect(278, y - 39, 6, 6, "#ffe795");
   }
 
-  for (const { tile: n } of s.sites.filter((b) => b.kind === "road")) {
-    const x = (n % 8) * 32,
-      y = Math.floor(n / 8) * 32;
-    rect(x, y, 32, 32, "#e8bd7d");
-    for (let j = 0; j < 3; j++)
-      rect(x + 3 + j * 9, y + 6 + (j % 2) * 16, 6, 3, "#cf9959");
-  }
-  for (const b of s.sites) {
-    const x = (b.tile % 8) * 32,
-      y = Math.floor(b.tile / 8) * 32;
-    if (b.batch) {
-      rect(x + 1, y + 1, 30, 30, "#514157");
-      rect(x + 3, y + 3, 26, 26, b.kind === "ranch" ? "#9dc85b" : "#48aad5");
-      if (b.kind === "ranch") {
-        for (let j = 0; j < 3; j++) {
-          rect(x + 4, y + 6 + j * 9, 24, 3, "#ab5b36");
-          rect(x + 6 + j * 9, y + 4, 3, 24, "#ffce76");
-        }
-      } else {
-        for (let j = 0; j < 3; j++)
-          rect(x + 5 + j * 5, y + 5 + j * 8, 10, 2, "#9beffd");
-        if (b.kind === "pier")
-          for (let j = 0; j < 4; j++)
-            rect(x + 2 + j * 5, y + 14, 4, 10, "#975437");
-      }
-    }
-    if (b.kind === "house" || b.kind === "store") {
-      const store = b.kind === "store";
-      rect(x + 2, y + 9, 28, 22, "#65404a");
-      rect(x + 4, y + 10, 24, 18, "#ffdf9c");
-      for (let k = 0; k < 5; k++) {
-        rect(x + 8 - k * 2, y + k * 2 + 1, 16 + k * 4, 4, "#52374c");
-        rect(
-          x + 9 - k * 2,
-          y + k * 2,
-          14 + k * 4,
-          3,
-          store ? "#4d92b8" : "#e36545",
-        );
-      }
-      rect(x + (store ? 6 : 12), y + 16, store ? 20 : 8, 14, "#694135");
-      if (store) {
-        for (let k = 0; k < 3; k++)
-          rect(x + 8, y + 17 + 4 * k, 16, 2, "#c18751");
-      } else {
-        for (const left of [5, 22]) rect(x + left, y + 16, 5, 6, "#73c8de");
-      }
-    }
-    for (let i = 1; i < b.level; i++) rect(x + i * 5, y + 2, 4, 4, "#fff278");
+  for (const { tile, kind, level } of s.sites) {
+    const [x, y] = point(tile);
+    paintBuilding(ctx, kind, x * 32, y * 32, level);
   }
   texture.refresh();
   if (scene.textures.exists("enemy")) return;
+  for (const kind of Object.keys(buildings) as Building[]) {
+    const preview = scene.textures.createCanvas(buildingTexture(kind), 32, 32)!;
+    paintBuilding(preview.context, kind, 0, 0);
+    preview.refresh();
+  }
   for (const [key, rows] of Object.entries({
     ranch: worker("g"),
     pond: worker("v"),

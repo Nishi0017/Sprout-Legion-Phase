@@ -208,6 +208,21 @@ export function manage(s: State, a: Management): string {
     for (const u of extra) dispatch(s, u);
     return "";
   }
+  return changeLayout(s, a, true);
+}
+
+type LayoutAction = Extract<
+  Management,
+  { type: "build" | "move" | "remove" | "level" | "land" }
+>;
+export type Placement = Extract<LayoutAction, { type: "build" | "move" }>;
+
+export function placementError(s: State, action: Placement) {
+  return changeLayout(s, action, false);
+}
+
+function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
+  const money = new Decimal(s.money);
   // Validate a complete candidate layout before cancelling reservations or charging.
   const next = structuredClone(s);
   let cost = 0;
@@ -275,8 +290,10 @@ export function manage(s: State, a: Management): string {
   if (money.lt(cost)) return "資金が不足しています";
   const error = layout(next);
   if (error) return error;
-  next.money = money.sub(cost).toString();
-  Object.assign(s, next);
+  if (commit) {
+    next.money = money.sub(cost).toString();
+    Object.assign(s, next);
+  }
   return "";
 }
 const [gateX, gateY] = point(rule.exit);

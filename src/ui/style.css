@@ -370,37 +370,6 @@ footer section:nth-child(2) > button:last-child {
     bottom: 6px;
   }
 }
-.land {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 3px;
-  max-height: 36dvh;
-  overflow: auto;
-  padding: 3px;
-  margin-bottom: 14px;
-}
-.land button {
-  font-size: 12px;
-  min-width: 0;
-  height: 38px;
-  padding: 0;
-  background: #406e50;
-}
-.land .bed {
-  background: #98553a;
-}
-.land .road {
-  background: #8f754a;
-}
-.land .house {
-  background: #ad4150;
-}
-.land .store {
-  background: #355796;
-}
-.land button[aria-pressed="true"] {
-  background: #ffd478;
-}
 .waveTrack {
   display: flex;
   align-items: center;
@@ -498,9 +467,6 @@ footer section:nth-child(2) > button:last-child {
     opacity: 0.45;
   }
 }
-.land button {
-  height: 44px;
-}
 @media (max-width: 850px) {
   .management {
     top: auto;
@@ -532,15 +498,6 @@ footer section:nth-child(2) > button:last-child {
 .facility button {
   font-size: 13px;
   padding: 0 8px;
-}
-.land .ranch {
-  background: #87733b;
-}
-.land .pond {
-  background: #157e88;
-}
-.land .pier {
-  background: #465997;
 }
 .panel > h2 + .row button {
   padding: 0 10px;
@@ -725,6 +682,80 @@ button:focus-visible {
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .battle-reward {
+    grid-column: span 2;
+  }
+}
+
+.construction-map .map-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  background: #263738;
+  padding: 5px;
+}
+.construction-map nav,
+.construction-map .management {
+  position: static;
+}
+.construction-map::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid #efbc72;
+  border-radius: 15px 15px 0 0;
+  pointer-events: none;
+}
+.construction-map nav button[aria-pressed="true"] {
+  background: #ffd478;
+  color: #302536;
+}
+.construction-toolbar {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  background: #43382d;
+  color: #fff0cf;
+  padding: 8px;
+}
+.construction-heading,
+.construction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.construction-actions {
+  font-size: 14px;
+}
+.construction-problem {
+  color: #ffd0bb;
+}
+.construction-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.construction-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.construction-toolbar button {
+  box-shadow: none;
+}
+.construction-toolbar button[aria-pressed="true"] {
+  color: #302536;
+}
+.construction-reserve {
+  font-size: 14px;
+}
+.construction-reserve .row {
+  padding: 6px 0;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .construction-toolbar {
     grid-column: span 2;
   }
 }

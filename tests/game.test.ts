@@ -337,12 +337,33 @@ it("土地購入、道路と畑の強化、移動・撤去・雇用上限", () =
   command(s, { type: "fire", id: s.workers[3].id });
   expect(command(s, { type: "remove", tile: 90 })).toBe("");
 });
+import { placementError } from "../src/core/estate";
+
+it("配置予定は資金や建物を変更せず、実行と同じ条件で検証する", () => {
+  const s = initial();
+  const before = structuredClone(s);
+  const road = { type: "build", kind: "road", tile: 0 } as const;
+  const house = { type: "build", kind: "house", tile: 0 } as const;
+  expect(placementError(s, road)).toBe("");
+  expect(placementError(s, house)).toContain("資金");
+  expect(s).toEqual(before);
+  expect(command(s, road)).toBe("");
+  const move = { type: "move", tile: 0, to: 1 } as const;
+  const moving = structuredClone(s);
+  expect(placementError(s, move)).toBe("");
+  expect(s).toEqual(moving);
+  expect(command(s, move)).toBe("");
+  expect(placementError(s, road)).toBe("");
+});
+
 it("通路を閉じる建設は取引全体を取り消す", () => {
   const s = initial();
   s.money = "500";
   command(s, { type: "build", kind: "bed", tile: 1 });
   const before = structuredClone(s);
-  expect(command(s, { type: "build", kind: "bed", tile: 8 })).toContain("通路");
+  const blocked = { type: "build", kind: "bed", tile: 8 } as const;
+  expect(placementError(s, blocked)).toContain("通路");
+  expect(command(s, blocked)).toContain("通路");
   expect(s).toEqual(before);
 });
 import { groundMaterials } from "../src/core/drops";

@@ -1,6 +1,6 @@
 import { BattleEffects } from "./battleEffects";
 import type { Victory } from "../core/battleEvents";
-import { economy } from "../content/rules";
+import { economy, type Building } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
@@ -8,7 +8,14 @@ import { bossWave, gate, fighters, waves, stepMs } from "../content/rules";
 import { tick, type State, type Unit } from "../core/game";
 import { cartDuration, point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
-import { artwork, pixel } from "./art";
+import { artwork, buildingTexture, pixel } from "./art";
+
+type ConstructionView = {
+  tile: number | null;
+  source: number | null;
+  preview?: { kind: Building; valid: boolean };
+  select: (tile: number) => void;
+};
 
 export class MapScene extends Phaser.Scene {
   private revision = 0;
@@ -27,6 +34,22 @@ export class MapScene extends Phaser.Scene {
     this.applyBeds = apply;
     this.selection = null;
   }
+  private construction: ConstructionView | null = null;
+  private buildCursor: number | null = null;
+
+  configureBuild(view: ConstructionView | null) {
+    this.construction = view;
+    if (!view) this.buildCursor = null;
+  }
+
+  private farmTile(x: number, y: number) {
+    const col = Math.floor(x / 32),
+      row = Math.floor(y / 32);
+    return col >= 0 && col < 8 && row >= 0 && row < this.state.lots * 8
+      ? row * 8 + col
+      : -1;
+  }
+
   private overlap(start: Phaser.Math.Vector2, end: Phaser.Math.Vector2) {
     const left = Math.min(start.x, end.x),
       right = Math.max(start.x, end.x);
@@ -112,8 +135,15 @@ export class MapScene extends Phaser.Scene {
     };
     canvas.onpointermove = (e) => {
       const prev = fingers.get(e.pointerId);
-      if (!prev) return;
       const p = point(e);
+      if (!prev) {
+        if (this.construction && e.pointerType === "mouse") {
+          const world = c.getWorldPoint(p.x, p.y);
+          this.buildCursor = this.farmTile(world.x, world.y);
+        }
+        return;
+      }
+      this.buildCursor = null;
       if (this.selection) {
         this.selection.end = c.getWorldPoint(p.x, p.y);
         return;
@@ -131,6 +161,9 @@ export class MapScene extends Phaser.Scene {
         c.scrollY -= (p.y - prev.y) / c.zoom;
       }
       fingers.set(e.pointerId, p);
+    };
+    canvas.onpointerleave = () => {
+      this.buildCursor = null;
     };
     canvas.onpointercancel = (e) => {
       this.selection = null;
@@ -153,6 +186,10 @@ export class MapScene extends Phaser.Scene {
       )
         return;
       const p = c.getWorldPoint(start.x, start.y);
+      if (this.construction) {
+        this.construction.select(this.farmTile(p.x, p.y));
+        return;
+      }
       let closest = 12;
       let dropId: number | undefined;
       for (const drop of this.state.drops) {
@@ -254,7 +291,37 @@ export class MapScene extends Phaser.Scene {
       g.fillStyle(0x292342).fillRect(x - 13, y, 26, 4);
       g.fillStyle(color).fillRect(x - 12, y + 1, Math.ceil(24 * ratio), 2);
     };
-    const stage = this.applyBeds ? undefined : guidance(s)?.stage;
+    if (this.construction) {
+      const { tile, source, preview } = this.construction;
+      const outline = (n: number, color: number, width: number) => {
+        const [x, y] = coordinates(n);
+        g.lineStyle(width, color).strokeRect(x * 32 + 1, y * 32 + 1, 30, 30);
+      };
+      if (source !== null) outline(source, 0xffcb73, 3);
+      if (tile !== null && tile >= 0 && tile < s.lots * 64) {
+        if (preview)
+          image(
+            "build-preview",
+            buildingTexture(preview.kind),
+            ...(coordinates(tile).map(pixel) as [number, number]),
+          )
+            .setDepth(4)
+            .setAlpha(0.52);
+        outline(
+          tile,
+          preview ? (preview.valid ? 0x85f7b3 : 0xff8378) : 0xffcb73,
+          3,
+        );
+      }
+      if (
+        this.buildCursor !== null &&
+        this.buildCursor >= 0 &&
+        this.buildCursor !== tile
+      )
+        outline(this.buildCursor, 0xffdb9c, 1);
+    }
+    const stage =
+      this.applyBeds || this.construction ? undefined : guidance(s)?.stage;
     s.plots.forEach((p, i) => {
       const x = pixel(plots[i][0]),
         y = pixel(plots[i][1]);
