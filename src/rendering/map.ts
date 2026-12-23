@@ -7,7 +7,7 @@ import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
 import { bossWave, gate, fighters, waves, stepMs } from "../content/rules";
-import { tick, type State, type Unit } from "../core/game";
+import { tick, type State, type Tool, type Unit } from "../core/game";
 import { cartDuration, point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
 import { artwork, buildingTexture, pixel } from "./art";
@@ -18,6 +18,15 @@ type ConstructionView = {
   preview?: { kind: Building; valid: boolean };
   select: (tile: number) => void;
 };
+
+export type FarmFeedback = {
+  tile: number;
+  action: Tool;
+  unitId?: number;
+};
+
+const farmColors = { plant: 0xffd574, water: 0x91e9ff, harvest: 0xffe58a };
+const farmEffectMs = 420;
 
 export class MapScene extends Phaser.Scene {
   private portraits = new Map<Species, string>();
@@ -39,6 +48,8 @@ export class MapScene extends Phaser.Scene {
   );
   private timer = 0;
   private followAfter = 0;
+  private stroke: Set<number> | null = null;
+  private farmFeedback = new Map<number, FarmFeedback & { time: number }>();
   private readonly pointers = new Map<number, Phaser.Math.Vector2>();
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private effects!: BattleEffects;
@@ -54,13 +65,15 @@ export class MapScene extends Phaser.Scene {
   selectBeds(apply: ((indices: number[]) => void) | null) {
     this.applyBeds = apply;
     this.selection = null;
+    this.stroke = null;
   }
   private construction: ConstructionView | null = null;
   private buildCursor: number | null = null;
 
   configureBuild(view: ConstructionView | null) {
     this.construction = view;
-    if (!view) this.buildCursor = null;
+    if (view) this.stroke = null;
+    else this.buildCursor = null;
   }
 
   private farmTile(x: number, y: number) {
@@ -88,7 +101,8 @@ export class MapScene extends Phaser.Scene {
   }
   constructor(
     private state: State,
-    private tap: (i: number) => boolean,
+    private tend: (indices: number[]) => FarmFeedback[],
+    private automatic: () => boolean,
     private collect: (id: number) => void,
     private refresh: () => void,
     private cancelFollow: () => void,
@@ -145,6 +159,42 @@ export class MapScene extends Phaser.Scene {
       ),
     );
   }
+  private plotIndex(p: Phaser.Math.Vector2) {
+    const tile = this.farmTile(p.x, p.y);
+    return this.state.plots.findIndex((plot) => plot.tile === tile);
+  }
+
+  private extendStroke(from: Phaser.Math.Vector2, to: Phaser.Math.Vector2) {
+    if (!this.stroke || from.equals(to)) return;
+    const segment = new Phaser.Geom.Line(from.x, from.y, to.x, to.y);
+    const crossed: { index: number; distance: number }[] = [];
+    for (const [index, plot] of this.state.plots.entries()) {
+      if (this.stroke.has(index)) continue;
+      const [col, row] = coordinates(plot.tile);
+      const rect = new Phaser.Geom.Rectangle(col * 32, row * 32, 32, 32);
+      const hits = Phaser.Geom.Intersects.GetLineToRectangle(segment, rect);
+      if (rect.contains(to.x, to.y) || hits.length) {
+        const distance = Math.min(
+          from.distanceSq(to),
+          ...hits.map((hit) =>
+            Phaser.Math.Distance.Squared(from.x, from.y, hit.x, hit.y),
+          ),
+        );
+        crossed.push({ index, distance });
+      }
+    }
+    crossed.sort((a, b) => a.distance - b.distance);
+    for (const { index } of crossed) this.stroke.add(index);
+  }
+
+  private workPlots(indices: number[]) {
+    const time = this.time.now;
+    for (const result of this.tend(indices)) {
+      this.farmFeedback.set(result.tile, { ...result, time });
+      if (result.action === "harvest") this.followAfter = time + 1500;
+    }
+  }
+
   private inputHandlers() {
     const canvas = this.game.canvas,
       c = this.cameras.main;
@@ -161,10 +211,15 @@ export class MapScene extends Phaser.Scene {
       start = point(e);
       moved = fingers.size > 0;
       fingers.set(e.pointerId, start);
-      if (this.applyBeds && fingers.size === 1) {
-        const world = c.getWorldPoint(start.x, start.y);
-        this.selection = { start: world, end: world };
-      } else this.selection = null;
+      this.stroke = null;
+      this.selection = null;
+      if (fingers.size !== 1) return;
+      const world = c.getWorldPoint(start.x, start.y);
+      if (this.applyBeds) this.selection = { start: world, end: world };
+      else if (!this.construction && this.automatic()) {
+        const index = this.plotIndex(world);
+        if (index >= 0) this.stroke = new Set([index]);
+      }
     };
     canvas.onpointermove = (e) => {
       const prev = fingers.get(e.pointerId);
@@ -179,6 +234,14 @@ export class MapScene extends Phaser.Scene {
       this.buildCursor = null;
       if (this.selection) {
         this.selection.end = c.getWorldPoint(p.x, p.y);
+        return;
+      }
+      if (this.stroke) {
+        this.extendStroke(
+          c.getWorldPoint(prev.x, prev.y),
+          c.getWorldPoint(p.x, p.y),
+        );
+        fingers.set(e.pointerId, p);
         return;
       }
       if (!moved && p.distance(start) < 8) return;
@@ -199,11 +262,27 @@ export class MapScene extends Phaser.Scene {
       this.buildCursor = null;
     };
     canvas.onpointercancel = (e) => {
+      this.stroke = null;
       this.selection = null;
       moved = true;
       fingers.delete(e.pointerId);
     };
+    canvas.onlostpointercapture = canvas.onpointercancel;
     canvas.onpointerup = (e) => {
+      const last = fingers.get(e.pointerId);
+      if (!last) return;
+      if (this.stroke) {
+        const end = point(e);
+        this.extendStroke(
+          c.getWorldPoint(last.x, last.y),
+          c.getWorldPoint(end.x, end.y),
+        );
+        const indices = [...this.stroke];
+        this.stroke = null;
+        fingers.delete(e.pointerId);
+        if (this.automatic()) this.workPlots(indices);
+        return;
+      }
       if (this.selection && fingers.delete(e.pointerId)) {
         const finish = point(e);
         const end = c.getWorldPoint(finish.x, finish.y);
@@ -236,18 +315,11 @@ export class MapScene extends Phaser.Scene {
         this.collect(dropId);
         return;
       }
-      const index = this.state.plots
-        .map((b) => coordinates(b.tile))
-        .findIndex(
-          ([x, y]) => Math.floor(p.x / 32) === x && Math.floor(p.y / 32) === y,
-        );
-      if (index >= 0) {
-        const harvesting = this.state.plots[index].stage === "ready";
-        if (this.tap(index) && harvesting)
-          this.followAfter = this.time.now + 1500;
-      }
+      const index = this.plotIndex(p);
+      if (index >= 0) this.workPlots([index]);
     };
     canvas.onwheel = (e) => {
+      this.stroke = null;
       this.selection = null;
       if (fingers.size) moved = true;
       e.preventDefault();
@@ -336,6 +408,24 @@ export class MapScene extends Phaser.Scene {
         g.lineStyle(3, 0x60ffe2).strokeRect(col * 32 + 3, row * 32 + 3, 26, 26);
       }
     }
+    for (const [tile, effect] of this.farmFeedback) {
+      const phase = Math.max(0, (time - effect.time) / farmEffectMs);
+      if (phase >= 1) {
+        this.farmFeedback.delete(tile);
+        continue;
+      }
+      const [x, y] = coordinates(tile).map(pixel);
+      const spread = reducedMotion ? 1 : phase;
+      g.fillStyle(farmColors[effect.action], 1 - phase);
+      for (const side of [-1, 1])
+        for (let i = 0; i < 3; i++)
+          g.fillRect(
+            Math.round(x + side * (5 + (5 + i * 3) * spread)),
+            Math.round(y + 6 - i * 4 - 12 * spread + 8 * spread * spread),
+            i === 1 ? 3 : 2,
+            effect.action === "water" ? 3 : 2,
+          );
+    }
     const bar = (x: number, y: number, ratio: number, color: number) => {
       g.fillStyle(0x292342).fillRect(x - 13, y, 26, 4);
       g.fillStyle(color).fillRect(x - 12, y + 1, Math.ceil(24 * ratio), 2);
@@ -374,7 +464,10 @@ export class MapScene extends Phaser.Scene {
     s.plots.forEach((p, i) => {
       const x = pixel(plots[i][0]),
         y = pixel(plots[i][1]);
-      if (stage === p.stage) {
+      if (this.stroke?.has(i)) {
+        g.lineStyle(3, 0x254741).strokeRect(x - 14, y - 14, 28, 28);
+        g.lineStyle(2, 0x92ffd3).strokeRect(x - 14, y - 14, 28, 28);
+      } else if (stage === p.stage) {
         g.lineStyle(3, 0x54391c).strokeRect(x - 14, y - 14, 28, 28);
         g.lineStyle(2, 0xffe351).strokeRect(x - 14, y - 14, 28, 28);
       }
@@ -532,6 +625,21 @@ export class MapScene extends Phaser.Scene {
           Math.sin(time / 116 + i) * 2,
       );
       const { shift, flash } = this.effects.pose(u.id, time);
+      const harvest =
+        u.home === undefined ? undefined : this.farmFeedback.get(u.home);
+      const hop =
+        !reducedMotion && harvest?.unitId === u.id
+          ? Math.round(
+              12 *
+                Math.sin(
+                  Math.PI *
+                    Math.min(
+                      1,
+                      Math.max(0, (time - harvest.time) / farmEffectMs),
+                    ),
+                ),
+            )
+          : 0;
       if (u.x >= gate.x || u.home === undefined)
         shadow.fillEllipse(
           x + shift,
@@ -539,13 +647,18 @@ export class MapScene extends Phaser.Scene {
           !ally && bossWave(s.wave) ? 37 : 22,
           5,
         );
-      const sprite = image(String(u.id), ally ? u.crop : "enemy", x + shift, y);
+      const sprite = image(
+        String(u.id),
+        ally ? u.crop : "enemy",
+        x + shift,
+        y - hop,
+      );
       sprite.setScale(!ally && bossWave(s.wave) ? 1.7 : 1);
       sprite.setAlpha(flash ? 0.62 : 1);
       if (flash) g.lineStyle(1, 0xffdfaa, 0.85).strokeCircle(x + shift, y, 10);
       bar(
         x,
-        y - (!ally && bossWave(s.wave) ? 23 : 19),
+        y - hop - (!ally && bossWave(s.wave) ? 23 : 19),
         u.hp / (ally ? fighters[u.crop].hp : waves[s.wave - 1].hp),
         ally ? 0x97ec65 : 0xff7669,
       );

@@ -2,7 +2,13 @@ import type { State } from "./game";
 import { gate, jobs } from "../content/rules";
 export const modes = ["intro", "follow", "manual", "skip", "done"] as const;
 export type Tutorial = (typeof modes)[number];
-export function guidance(s: State) {
+type Guidance = {
+  target: string;
+  stage?: State["plots"][number]["stage"];
+  text: string;
+};
+
+export function guidance(s: State): Guidance | null {
   if (s.tutorial === "skip" || s.tutorial === "done") return null;
   if (s.best && s.result !== "lost" && !s.preparing) {
     if (Number(s.money) < jobs.plant.cost) {

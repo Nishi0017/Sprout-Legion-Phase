@@ -2,17 +2,18 @@ import { waveLabel } from "../content/rules";
 import { decode, key } from "../persistence/save";
 import type { Session } from "../persistence/session";
 let audio: AudioContext | undefined;
-export function chime(hz: number) {
+export function chime(hz: number, delay = 0) {
   if (!audio) return;
   const tone = audio.createOscillator(),
     volume = audio.createGain();
+  const start = audio.currentTime + delay;
   tone.frequency.value = hz;
   tone.type = "triangle";
   tone.connect(volume).connect(audio.destination);
-  volume.gain.setValueAtTime(0.08, audio.currentTime);
-  volume.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.16);
-  tone.start();
-  tone.stop(audio.currentTime + 0.17);
+  volume.gain.setValueAtTime(0.08, start);
+  volume.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
+  tone.start(start);
+  tone.stop(start + 0.17);
 }
 function Import({ session }: { session: Session }) {
   return (

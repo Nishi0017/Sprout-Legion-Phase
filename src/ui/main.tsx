@@ -11,7 +11,7 @@ import { bossWave, waveLabel, elements, waves } from "../content/rules";
 import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
-import { command, initial, rescue, type Tool } from "../core/game";
+import { command, initial, rescue, type State, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
 import {
   farm,
@@ -22,15 +22,32 @@ import {
   type Crop,
   type Building,
 } from "../content/rules";
-import { MapScene } from "../rendering/map";
+import { MapScene, type FarmFeedback } from "../rendering/map";
 import "./style.css";
 
 import { Session } from "../persistence/session";
 import { SavePanel, Recovery, chime } from "./SavePanel";
 const s = initial();
 const session = new Session(s, () => update());
-const tools = { plant: "種まき", water: "水やり", harvest: "収穫" };
-let tool: Tool = "plant",
+const tools = {
+  auto: "おまかせ",
+  plant: "種まき",
+  water: "水やり",
+  harvest: "収穫",
+};
+const automatic: Record<State["plots"][number]["stage"], Tool | null> = {
+  empty: "plant",
+  seed: "water",
+  wet: null,
+  ready: "harvest",
+};
+const automaticHints = {
+  empty: "空いた畑をタップ・なぞって種をまこう",
+  seed: "種をまいた畑をタップ・なぞって水やり",
+  wet: "成長中。畑をタップすると残り時間を確認できます",
+  ready: "育った畑をタップ・なぞって収穫しよう",
+};
+let tool: keyof typeof tools = "plant",
   message = "",
   until = 0;
 let lastReward: { event: Victory; expires: number } | null = null;
@@ -50,15 +67,17 @@ function hint() {
       : "戦場の素材枠不足　光る素材を回収するか、消滅を待ってください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1-1 に再挑戦";
   const step = guidance(s);
+  const guideText =
+    tool === "auto" && step?.stage ? automaticHints[step.stage] : step?.text;
   if (s.result === "lost")
     return (
       "敗北。 " +
-      (step?.text ??
+      (guideText ??
         (s.units.length
           ? "左右でWaveを選び、出撃できます。"
           : "農場で仲間を育てましょう。"))
     );
-  if (step) return step.text;
+  if (guideText) return guideText;
   if (s.clock < s.noticeUntil) return s.notice;
   const blocked = s.workers.find((w) => w.blocked);
   if (blocked) return blocked.blocked;
@@ -72,18 +91,30 @@ function hint() {
       : nextBattle(s)
         ? "勝利！ 次の Wave に自動進行します"
         : "最終 Wave 攻略！ 左右で再戦する Wave を選べます";
-  if (Object.keys(tools).every((job) => s.workers.some((w) => w.job === job)))
+  if (
+    (["plant", "water", "harvest"] as const).every((job) =>
+      s.workers.some((w) => w.job === job),
+    )
+  )
     return s.repeat
       ? "自動栽培中　収穫した仲間は順に出撃します"
       : "自動栽培中　戦闘を繰り返すには自動周回を ON に";
   if (s.plots.some((p) => p.stage === "ready"))
-    return "「収穫」を選んで、育った仲間をタップ！";
+    return tool === "auto"
+      ? automaticHints.ready
+      : "「収穫」を選んで、育った仲間をタップ！";
   if (s.plots.some((p) => p.stage === "seed"))
-    return "「水やり」を選んで、種をまいた畑をタップ";
+    return tool === "auto"
+      ? automaticHints.seed
+      : "「水やり」を選んで、種をまいた畑をタップ";
   if (s.plots.some((p) => p.stage === "wet"))
-    return "成長中 … ゲージが満ちたら収穫";
+    return tool === "auto"
+      ? automaticHints.wet
+      : "成長中 … ゲージが満ちたら収穫";
   if (s.result === "fight") return "自動戦闘中　畑で次の仲間を育てよう";
-  return "空いた畑で種まき。栽培設定で作物を変更できます";
+  return tool === "auto"
+    ? automaticHints.empty
+    : "空いた畑で種まき。栽培設定で作物を変更できます";
 }
 const snapshot = () =>
   JSON.stringify([
@@ -155,9 +186,51 @@ function send(action: Parameters<typeof command>[1]) {
   update();
   return !message;
 }
+function tendPlots(indices: number[]): FarmFeedback[] {
+  if (session.status !== "playing") return [];
+  const feedback: FarmFeedback[] = [];
+  let error = "";
+  let remaining: number | undefined;
+  for (const index of indices) {
+    const plot = s.plots[index];
+    const action = tool === "auto" ? automatic[plot.stage] : tool;
+    if (!action) {
+      remaining ??= Math.ceil((plot.left * stepMs) / 1000);
+      continue;
+    }
+    const id = s.nextId;
+    const result = command(s, { type: action, index });
+    if (result) error ||= result;
+    else
+      feedback.push({
+        tile: plot.tile,
+        action,
+        unitId: action === "harvest" ? id : undefined,
+      });
+  }
+  if (feedback.length) {
+    const harvested = feedback.filter(
+      (entry) => entry.action === "harvest",
+    ).length;
+    if (harvested)
+      for (let i = 0; i < Math.min(harvested, 6); i++)
+        chime(880 * 2 ** (i / 12), i * 0.065);
+    else chime(440);
+    session.save();
+  }
+  message =
+    error ||
+    (!feedback.length && remaining !== undefined
+      ? `成長中　あと約 ${remaining} 秒`
+      : "");
+  until = message ? s.clock + 24 : 0;
+  update();
+  return feedback;
+}
 const scene = new MapScene(
   s,
-  (index) => send({ type: tool, index }),
+  tendPlots,
+  () => tool === "auto",
   (id) => send({ type: "collectDrop", id }),
   () => update(),
   () => {
@@ -388,19 +461,21 @@ function App() {
             <small>
               {rescue(s)
                 ? "緊急スライム無料"
-                : same
-                  ? "種 " +
-                    crops[plan].price +
-                    " G ・ 成長 " +
-                    crops[plan].grow / 10 +
-                    "秒"
-                  : "栽培設定で確認"}
+                : tool === "auto"
+                  ? "畑をタップ・なぞる"
+                  : same
+                    ? "種 " +
+                      crops[plan].price +
+                      " G ・ 成長 " +
+                      crops[plan].grow / 10 +
+                      "秒"
+                    : "栽培設定で確認"}
             </small>
           </h2>
-          {(Object.keys(tools) as Tool[]).map((t) => (
+          {(Object.keys(tools) as (keyof typeof tools)[]).map((t) => (
             <button
               key={t}
-              className={mark(t)}
+              className={tool === "auto" ? undefined : mark(t)}
               aria-pressed={tool === t}
               onClick={() => {
                 tool = t;

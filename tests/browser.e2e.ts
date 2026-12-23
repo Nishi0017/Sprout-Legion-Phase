@@ -1120,3 +1120,90 @@ test("離席ワーカーで収穫したモンスターと統計がスマホで�
     if (round === 0) await page.reload();
   }
 });
+
+for (const mobile of [false, true]) {
+  test(`${mobile ? "スマホ" : "PC"}でおまかせ栽培をなぞり、畑ごとに一度だけ作業`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      hasTouch: mobile,
+      viewport: mobile
+        ? { width: 360, height: 740 }
+        : { width: 1280, height: 820 },
+    });
+    await page.goto("/");
+    const canvas = page.locator("#world canvas");
+    await expect(canvas).toBeVisible();
+    const auto = page.getByRole("button", { name: "おまかせ", exact: true });
+    if (mobile) await auto.tap();
+    else await auto.click();
+
+    const box = (await canvas.boundingBox())!;
+    const zoom = box.height / 256;
+    const center = (col: number, row: number) => ({
+      x:
+        box.x +
+        (mobile
+          ? box.width / 2 + (col - 3.5) * 32 * zoom
+          : (16 + col * 32) * zoom),
+      y: box.y + (16 + row * 32) * zoom,
+    });
+    const beds = [center(3, 3), center(4, 3), center(4, 4), center(3, 4)];
+    const cdp = mobile ? await page.context().newCDPSession(page) : null;
+    type Spot = { x: number; y: number };
+    const touch = (
+      type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
+      touchPoints: Spot[],
+    ) => cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const sweep = async (path: Spot[]) => {
+      const [start, ...rest] = path;
+      if (mobile) {
+        await touch("touchStart", [start]);
+        for (const next of rest) await touch("touchMove", [next]);
+        await touch("touchEnd", []);
+      } else {
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        for (const next of rest) await page.mouse.move(next.x, next.y);
+        await page.mouse.up();
+      }
+    };
+    const state = () =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
+      );
+    if (mobile) {
+      await touch("touchStart", [beds[0]]);
+      await touch("touchMove", [beds[1]]);
+      await touch("touchStart", [beds[1], beds[2]]);
+      await touch("touchMove", [beds[0], beds[2]]);
+      await touch("touchEnd", []);
+      expect((await state()).money).toBe("50");
+      await page.getByRole("button", { name: "農場", exact: true }).tap();
+      await page.waitForTimeout(150);
+    }
+    const route = [...beds, beds[0]];
+    await sweep(route);
+    expect((await state()).money).toBe("46");
+    expect(
+      (await state()).plots.map((p: { stage: string }) => p.stage),
+    ).toEqual(Array(4).fill("seed"));
+    await sweep(route);
+    expect(
+      (await state()).plots.map((p: { stage: string }) => p.stage),
+    ).toEqual(Array(4).fill("wet"));
+    await sweep([beds[0]]);
+    await expect(page.getByRole("status")).toContainText("あと約");
+    await expect(page.getByRole("status")).toContainText("なぞって収穫", {
+      timeout: 10000,
+    });
+    await sweep(route);
+    await expect(page.locator("header")).toContainText("軍団 4/12");
+    expect((await state()).money).toBe("46");
+    expect((await state()).stats.produced.slime).toBe(4);
+    expect(
+      (await state()).plots.map((p: { stage: string }) => p.stage),
+    ).toEqual(Array(4).fill("empty"));
+    await page.close();
+  });
+}
