@@ -180,10 +180,12 @@ export const economy = {
   sale: 2,
   cartLoad: 5,
   dropTicks: 300,
-  cartFieldSpeed: 0.55,
+  cartFieldSpeed: 0.3,
+  collectorCost: 40,
   exit: 39,
 };
 export const upgrades = {
+  haul: { name: "台車の積載量 +1", cost: 80 },
   power: { name: "攻撃力 +1", cost: 100 },
   army: { name: "出撃上限 +4", cost: 150 },
 };

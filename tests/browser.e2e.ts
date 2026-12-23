@@ -231,13 +231,19 @@ test("スマホの経営画面で道路の建設・移動・強化・撤去、�
   await expect(page.locator("strong")).toHaveText("54 G", { timeout: 25000 });
   await tap("閉じる");
   await tap("Wave 1-2 の準備");
+  await tap("雇用 0/3");
+  await tap("回収係を雇用 40 G");
+  await expect(
+    page.getByRole("button", { name: "回収係を解雇" }),
+  ).toBeVisible();
+  await tap("閉じる");
   await tap("経営");
   await tap("在庫");
-  await expect(page.getByRole("dialog")).toContainText("倉庫 3/30", {
+  await expect(page.getByRole("dialog")).toContainText("倉庫 1/30", {
     timeout: 15000,
   });
-  await tap("倉庫素材を売却 ＋6 G");
-  await expect(page.locator("strong")).toHaveText("60 G");
+  await tap("倉庫素材を売却 ＋2 G");
+  await expect(page.locator("strong")).toHaveText("16 G");
   await page.screenshot({ path: test.info().outputPath("inventory.png") });
   await page.close();
 });

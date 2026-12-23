@@ -53,6 +53,8 @@ const state = z.object({
   army: int.max(3),
   revision: int,
   stock: int,
+  collector: z.boolean().default(false),
+  haul: int.max(economy.maxLevel).default(0),
   loot: int.max(economy.buffer).default(0),
   fallen: int.default(0),
   drops: z

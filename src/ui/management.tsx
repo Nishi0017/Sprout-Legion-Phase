@@ -7,6 +7,7 @@ import {
   jobs,
   crops,
   housing,
+  economy,
   type Crop,
 } from "../content/rules";
 import { hireCost } from "../core/workers";
@@ -55,6 +56,20 @@ export function Staff({ s, send }: Props) {
           </button>
         </div>
       ))}
+      <div className="row">
+        <span>
+          回収係 <small>台車に専任・住宅枠不要</small>
+        </span>
+        <button
+          onClick={() =>
+            send({ type: s.collector ? "fireCollector" : "hireCollector" })
+          }
+        >
+          {s.collector
+            ? "回収係を解雇"
+            : `回収係を雇用 ${economy.collectorCost} G`}
+        </button>
+      </div>
       {s.workers.length === beds(s) && <p>住宅が満員です</p>}
       {s.workers.length > 0 && (
         <h3>

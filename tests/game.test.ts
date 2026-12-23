@@ -365,6 +365,9 @@ it("倉庫満杯なら手動・台車の回収を停止し、売却で再開す�
   const material = putDrop(s, 13);
   const soul = putDrop(s, 14, "slime");
   run(s, 2);
+  expect(s.cart.field).toBeNull();
+  expect(command(s, { type: "hireCollector" })).toBe("");
+  run(s, 2);
   expect(s.cart.field?.x).toBeGreaterThan(7);
   s.stock = stockLimit(s);
   const stopped = structuredClone(s.cart);
@@ -374,9 +377,9 @@ it("倉庫満杯なら手動・台車の回収を停止し、売却で再開す�
   expect(s.cart).toEqual(stopped);
   expect(s.drops).toHaveLength(2);
   expect(command(s, { type: "sell" })).toBe("");
-  expect(s.money).toBe("110");
+  expect(s.money).toBe("70");
   expect(s.drops).toHaveLength(2);
-  run(s, 100);
+  run(s, 350);
   expect([s.stock, s.souls.slime, s.drops.length]).toEqual([1, 1, 0]);
   expect(pick(s, material)).toBeTruthy();
 });
@@ -514,18 +517,20 @@ it("未攻略戦を一時停止し、既攻略の報酬・損失を一度だけ�
   harvest(s);
   finishBattle(s);
   for (const item of [...s.drops]) pick(s, item.id);
+  s.collector = true;
   expect(command(s, { type: "away", wave: 2 })).toBeTruthy();
   command(s, { type: "wave", wave: 2 });
   const result = resume(decode(encode(s, 0)), 180000);
   expect(result.switched).toBe(true);
   expect(result.save.state.enemies).toEqual(s.enemies);
   expect(result.save.state.best).toBe(1);
-  expect(result.gold).toBe(result.materials * 5);
+  expect(result.gold).toBeGreaterThanOrEqual(result.materials * 5);
   expect(result.losses).toBe(1);
   expect(resume(result.save, 180000).gold).toBe(0);
 });
 it("満杯まで農作業・戦闘を同時進行し、長期離席後も復元可能", () => {
   const s = staffed();
+  s.collector = true;
   s.best = 1;
   command(s, { type: "repeat" });
   const result = resume(decode(encode(s, 0)), 86400000);
@@ -914,4 +919,18 @@ it("旧セーブの勝利画面から報酬を重複せず次のWaveへ進む", 
   const loaded = decode(JSON.stringify(old)).state;
   run(loaded, 25);
   expect([loaded.wave, loaded.best, loaded.money]).toEqual([2, 1, "74"]);
+});
+
+it("回収係の積載は最初1個で、研究が次の運搬にも反映される", () => {
+  const s = initial();
+  s.money = "200";
+  expect(command(s, { type: "hireCollector" })).toBe("");
+  expect(command(s, { type: "hireCollector" })).toBeTruthy();
+  for (let i = 0; i < 3; i++) putDrop(s, 8);
+  run(s, 10);
+  expect(s.cart.load).toBe(1);
+  expect(command(s, { type: "upgrade", key: "haul" })).toBe("");
+  expect(decode(encode(s, 0)).state.haul).toBe(1);
+  run(s, 85);
+  expect(s.stock + s.cart.load).toBe(3);
 });

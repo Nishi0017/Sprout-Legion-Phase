@@ -34,6 +34,8 @@ export type Management =
   | { type: "remove" | "level"; tile: number }
   | { type: "land" }
   | { type: "sell" }
+  | { type: "hireCollector" }
+  | { type: "fireCollector" }
   | { type: "upgrade"; key: keyof typeof upgrades }
   | { type: "reserve"; index: number; crop: Crop; count: number };
 export function estate() {
@@ -51,6 +53,8 @@ export function estate() {
     power: 0,
     army: 0,
     stock: 0,
+    collector: false,
+    haul: 0,
     drops: [] as Drop[],
     fallen: 0,
     lab: lab(),
@@ -153,6 +157,17 @@ export function layout(s: State) {
 }
 export function manage(s: State, a: Management): string {
   const money = new Decimal(s.money);
+  if (a.type === "hireCollector") {
+    if (s.collector) return "回収係は雇用済みです";
+    if (money.lt(rule.collectorCost)) return "雇用資金が不足しています";
+    s.money = money.sub(rule.collectorCost).toString();
+    s.collector = true;
+    return "";
+  }
+  if (a.type === "fireCollector") {
+    s.collector = false;
+    return "";
+  }
   if (a.type === "sell") {
     const qty = s.stock;
     if (!qty) return "売却できる素材がありません";
@@ -267,7 +282,7 @@ function sweep(s: State) {
   const c = s.cart;
   const from = c.field ?? cartGate;
   let target: Drop | undefined;
-  if (!collectionFull(s) && c.load < rule.cartLoad) {
+  if (!collectionFull(s) && c.load < cartCapacity(s)) {
     for (const item of s.drops) {
       if (!target || distance(from, item) < distance(from, target))
         target = item;
@@ -288,11 +303,15 @@ function sweep(s: State) {
   } else c.field = null;
 }
 
+export const cartCapacity = (s: State) => 1 + s.haul;
+export const cartDuration = (tile: number, s: State) =>
+  Math.ceil(duration(tile, s) * 1.5);
+
 export function transport(s: State) {
   const c = s.cart;
-  if (s.stock >= stockLimit(s)) return;
+  if (!s.collector || s.stock >= stockLimit(s)) return;
   if (c.progress) {
-    if (++c.progress >= duration(c.next, s)) {
+    if (++c.progress >= cartDuration(c.next, s)) {
       c.tile = c.next;
       c.progress = 0;
     }

@@ -3,7 +3,13 @@ import { Village } from "./Village";
 import { special } from "../content/rules";
 import { useState } from "react";
 import type { State, command } from "../core/game";
-import { beds, price, stockLimit, holdLimit } from "../core/estate";
+import {
+  cartCapacity,
+  beds,
+  price,
+  stockLimit,
+  holdLimit,
+} from "../core/estate";
 import {
   buildings,
   crops,
@@ -159,7 +165,8 @@ export function Economy({
         <>
           <h3>敵素材　単価 {economy.sale} G</h3>
           <p>
-            未回収 {groundMaterials(s)}/{economy.buffer}　運搬中 {s.cart.load}
+            未回収 {groundMaterials(s)}/{economy.buffer}　運搬中 {s.cart.load}/
+            {cartCapacity(s)}
             　倉庫 {s.stock}/{stockLimit(s)}
           </p>
           <p>
@@ -188,7 +195,7 @@ export function Economy({
       )}
       {tab === "研究" && (
         <>
-          {(["power", "army"] as const).map((key) => (
+          {(["power", "army", "haul"] as const).map((key) => (
             <div className="row" key={key}>
               {upgrades[key].name} Lv.{s[key]}
               <button

@@ -89,6 +89,8 @@ const snapshot = () =>
     s.lab,
     s.power,
     s.army,
+    s.collector,
+    s.haul,
     s.plots.map((p) => p.targets),
     s.wave,
     s.best,

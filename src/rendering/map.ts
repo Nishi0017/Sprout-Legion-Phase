@@ -4,7 +4,7 @@ import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
 import { bossWave, gate, fighters, waves, stepMs } from "../content/rules";
 import { tick, type State, type Unit } from "../core/game";
-import { point as coordinates } from "../core/estate";
+import { cartDuration, point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
 import { artwork, pixel } from "./art";
 
@@ -321,7 +321,7 @@ export class MapScene extends Phaser.Scene {
       }
     }
     const cart = s.cart;
-    const t = cart.progress / duration(cart.next, s);
+    const t = cart.progress / cartDuration(cart.next, s);
     const cx = pixel(
         cart.field?.x ??
           (cart.tile % 8) + ((cart.next % 8) - (cart.tile % 8)) * t,
@@ -335,8 +335,10 @@ export class MapScene extends Phaser.Scene {
       .fillRect(cx - 9, cy - 3, 18, 9)
       .fillRect(cx - 7, cy + 6, 4, 3)
       .fillRect(cx + 3, cy + 6, 4, 3);
-    g.fillStyle(0xffcd92).fillRect(cx - 5, cy - 11, 6, 5);
-    g.fillStyle(0x668c57).fillRect(cx - 6, cy - 14, 8, 4);
+    if (s.collector) {
+      g.fillStyle(0xffcd92).fillRect(cx - 5, cy - 11, 6, 5);
+      g.fillStyle(0x668c57).fillRect(cx - 6, cy - 14, 8, 4);
+    }
     if (cart.load) g.fillStyle(0xffce4d).fillRect(cx - 6, cy - 9, 12, 9);
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
     const draw = (u: Unit, i: number, ally: boolean) => {
