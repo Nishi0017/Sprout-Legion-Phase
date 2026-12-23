@@ -10,11 +10,12 @@ import { WaveTrack } from "./WaveTrack";
 import { bossWave, waveLabel, elements, waves } from "../content/rules";
 import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { command, initial, rescue, type State, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
 import {
   farm,
+  economy,
   stepMs,
   gate,
   crops,
@@ -26,7 +27,9 @@ import { MapScene, type FarmFeedback } from "../rendering/map";
 import "./style.css";
 
 import { Session } from "../persistence/session";
-import { SavePanel, Recovery, chime } from "./SavePanel";
+import { SavePanel, Recovery } from "./SavePanel";
+import { playSound } from "./sound";
+import { goldEffects } from "./goldEffects";
 const s = initial();
 const session = new Session(s, () => update());
 const tools = {
@@ -174,12 +177,35 @@ const snapshot = () =>
     s.units.filter((u) => u.x < gate.x).length,
   ]);
 let update = () => {};
+let gold: ReturnType<typeof goldEffects> | undefined;
 function send(action: Parameters<typeof command>[1]) {
   if (session.status !== "playing") return false;
+  const drop =
+    action.type === "collectDrop"
+      ? s.drops.find((item) => item.id === action.id)
+      : undefined;
+  const stocked = s.stock;
   message = command(s, action);
   if (!message) {
-    if (action.type !== "skipGuide" && action.type !== "stopFollow")
-      chime(action.type === "harvest" ? 880 : 440);
+    if (action.type === "sell") {
+      gold?.show(stocked * economy.sale);
+      playSound("coin");
+    } else if (drop) playSound(drop.soul ? "soul" : "material");
+    else if (
+      action.type === "build" ||
+      action.type === "level" ||
+      action.type === "move"
+    )
+      playSound("build");
+    else if (
+      action.type === "research" ||
+      action.type === "upgrade" ||
+      action.type === "study" ||
+      (action.type === "lab" && action.task === "study")
+    )
+      playSound("research");
+    else if (action.type !== "skipGuide" && action.type !== "stopFollow")
+      playSound("ui");
     session.save();
   }
   until = message ? s.clock + 24 : 0;
@@ -214,8 +240,11 @@ function tendPlots(indices: number[]): FarmFeedback[] {
     ).length;
     if (harvested)
       for (let i = 0; i < Math.min(harvested, 6); i++)
-        chime(880 * 2 ** (i / 12), i * 0.065);
-    else chime(440);
+        playSound("harvest", i * 0.065, 2 ** (i / 12));
+    else
+      playSound(
+        feedback.some(({ action }) => action === "water") ? "water" : "plant",
+      );
     session.save();
   }
   message =
@@ -237,11 +266,31 @@ const scene = new MapScene(
     if (s.tutorial === "follow") send({ type: "stopFollow" });
   },
   () => session.status === "playing" && !document.hidden,
-  (event) => {
-    lastReward = { event, expires: s.clock + (event.first ? 80 : 22) };
+  (event, origin) => {
+    if (event.kind === "victory") {
+      lastReward = { event, expires: s.clock + (event.first ? 80 : 22) };
+      if (event.bonus) gold?.show(event.bonus, undefined, true);
+      if (event.first || bossWave(event.wave)) playSound("victory");
+    } else if (event.gold) {
+      gold?.show(event.gold, origin);
+      playSound("kill");
+      playSound("coin");
+    } else {
+      playSound(
+        event.kind === "heal"
+          ? "heal"
+          : event.defeated
+            ? "fall"
+            : event.ranged
+              ? "shot"
+              : "hit",
+      );
+    }
   },
 );
 function App() {
+  const balance = useRef<HTMLElement>(null);
+  const goldLayer = useRef<HTMLDivElement>(null);
   const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
     null,
   );
@@ -275,10 +324,8 @@ function App() {
   const [, set] = useState(snapshot);
   useEffect(() => {
     let last = snapshot();
-    let funds = s.money;
+    gold = goldEffects(goldLayer.current!, balance.current!);
     update = () => {
-      if (Number(s.money) > Number(funds)) chime(740);
-      funds = s.money;
       const next = snapshot();
       if (last !== next) {
         last = next;
@@ -289,6 +336,7 @@ function App() {
     const visibility = () => {
       if (document.hidden) {
         lastReward = null;
+        gold?.clear();
         session.hide();
       } else session.wake();
     };
@@ -307,6 +355,8 @@ function App() {
     });
     return () => {
       clearInterval(timer);
+      gold?.clear();
+      gold = undefined;
       game.destroy(true);
     };
   }, []);
@@ -316,7 +366,7 @@ function App() {
         <h1>
           <i>◆</i> Sprout Legion
         </h1>
-        <strong>{s.money} G</strong>
+        <strong ref={balance}>{s.money} G</strong>
         <div>
           軍団 {s.units.length}/{active(s)}
         </div>
@@ -328,6 +378,7 @@ function App() {
           <small>最高 {s.best ? waveLabel(s.best) : "—"}</small>
         </div>
       </header>
+      <div className="gold-effects" ref={goldLayer} aria-hidden="true" />
       <article
         className={
           building ? "construction-map" : mapCrop ? "crop-edit-map" : undefined

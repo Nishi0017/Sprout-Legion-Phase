@@ -1,20 +1,26 @@
 import { waveLabel } from "../content/rules";
 import { decode, key } from "../persistence/save";
 import type { Session } from "../persistence/session";
-let audio: AudioContext | undefined;
-export function chime(hz: number, delay = 0) {
-  if (!audio) return;
-  const tone = audio.createOscillator(),
-    volume = audio.createGain();
-  const start = audio.currentTime + delay;
-  tone.frequency.value = hz;
-  tone.type = "triangle";
-  tone.connect(volume).connect(audio.destination);
-  volume.gain.setValueAtTime(0.08, start);
-  volume.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
-  tone.start(start);
-  tone.stop(start + 0.17);
+import { useState } from "react";
+import { soundEnabled, toggleSound } from "./sound";
+function SoundButton() {
+  const [enabled, setEnabled] = useState(soundEnabled);
+  return (
+    <button
+      aria-pressed={enabled}
+      onClick={async () => {
+        try {
+          await toggleSound();
+        } finally {
+          setEnabled(soundEnabled());
+        }
+      }}
+    >
+      効果音 {enabled ? "ON" : "OFF"}
+    </button>
+  );
 }
+
 function Import({ session }: { session: Session }) {
   return (
     <label className="file">
@@ -126,20 +132,7 @@ export function SavePanel({
         <small>
           最大24時間の50％を反映。初勝利前・敗北後・出撃準備中は農場のみ進みます。
         </small>
-        <button
-          onClick={(e) => {
-            if (audio) {
-              void audio.close();
-              audio = undefined;
-            } else {
-              audio = new AudioContext();
-              chime(660);
-            }
-            e.currentTarget.textContent = audio ? "効果音 ON" : "効果音 OFF";
-          }}
-        >
-          効果音 {audio ? "ON" : "OFF"}
-        </button>
+        <SoundButton />
       </div>
       <h3>最初の出撃</h3>
       <p>

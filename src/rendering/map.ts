@@ -1,7 +1,7 @@
 import { FarmMotion } from "./farmMotion";
 import { landscapeAge, landscapeTheme } from "./landscape";
 import { BattleEffects } from "./battleEffects";
-import type { Victory } from "../core/battleEvents";
+import type { BattleEvent } from "../core/battleEvents";
 import { economy, type Building, type Species } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
@@ -107,7 +107,10 @@ export class MapScene extends Phaser.Scene {
     private refresh: () => void,
     private cancelFollow: () => void,
     private playing: () => boolean,
-    private victory: (event: Victory) => void,
+    private battleFeedback: (
+      event: BattleEvent,
+      origin?: { x: number; y: number },
+    ) => void,
   ) {
     super("map");
   }
@@ -338,16 +341,36 @@ export class MapScene extends Phaser.Scene {
       for (const u of [...s.units, ...s.enemies])
         this.last.set(u.id, [u.x, u.y]);
       tick(s, false, (event) => {
-        if (event.kind === "victory") this.victory(event);
-        else
-          this.effects.add(event, time, (point) => {
+        if (event.kind === "victory") {
+          this.battleFeedback(event);
+          return;
+        }
+        const to = this.effects.add(
+          event,
+          time,
+          (point) => {
             // Units are spread into lanes by the renderer.
             const sprite = this.sprites.get(String(point.id));
             return {
               x: sprite?.x ?? pixel(point.x),
               y: sprite?.y ?? pixel(point.y),
+              texture: sprite?.texture.key,
+              scale: sprite?.scaleX,
             };
-          });
+          },
+          !!event.gold && bossWave(s.wave),
+        );
+        let origin: { x: number; y: number } | undefined;
+        const view = this.cameras.main.worldView;
+        const visible = view.contains(to.x, to.y);
+        if (event.gold && visible) {
+          const canvas = this.game.canvas.getBoundingClientRect();
+          origin = {
+            x: canvas.x + ((to.x - view.x) / view.width) * canvas.width,
+            y: canvas.y + ((to.y - view.y) / view.height) * canvas.height,
+          };
+        }
+        if (event.gold || visible) this.battleFeedback(event, origin);
       });
       this.timer -= stepMs;
       this.refresh();
@@ -619,10 +642,10 @@ export class MapScene extends Phaser.Scene {
       const y = Math.round(
         lerp(before[1], u.y) +
           (ally
-            ? Math.min(1, Math.max(0, u.x - 7))
+            ? Math.min(1, Math.max(0, (u.x - 7) / 0.85))
             : Math.max(0, 1 - (u.x - gate.x) / 7)) *
             [0, -25, 25, -50, 50][i % 5] +
-          Math.sin(time / 116 + i) * 2,
+          (reducedMotion ? 0 : Math.sin(time / 116 + i) * 2),
       );
       const { shift, flash } = this.effects.pose(u.id, time);
       const harvest =
@@ -655,13 +678,20 @@ export class MapScene extends Phaser.Scene {
       );
       sprite.setScale(!ally && bossWave(s.wave) ? 1.7 : 1);
       sprite.setAlpha(flash ? 0.62 : 1);
-      if (flash) g.lineStyle(1, 0xffdfaa, 0.85).strokeCircle(x + shift, y, 10);
-      bar(
-        x,
-        y - hop - (!ally && bossWave(s.wave) ? 23 : 19),
-        u.hp / (ally ? fighters[u.crop].hp : waves[s.wave - 1].hp),
-        ally ? 0x97ec65 : 0xff7669,
-      );
+      if (flash) {
+        g.lineStyle(2, 0xfff5d6, 0.95)
+          .lineBetween(x + shift - 8, y - 6, x + shift + 8, y + 5)
+          .lineBetween(x + shift + 1, y - 9, x + shift + 6, y - 5);
+      }
+      const boss = !ally && bossWave(s.wave);
+      const maxHP = ally ? fighters[u.crop].hp : waves[s.wave - 1].hp;
+      if (u.hp < maxHP || boss)
+        bar(
+          x + shift,
+          y - hop - (boss ? 23 : 19),
+          u.hp / maxHP,
+          ally ? 0x97ec65 : 0xff7669,
+        );
     };
     s.units.forEach((u, i) => draw(u, i, true));
     s.enemies.forEach((u, i) => draw(u, i, false));

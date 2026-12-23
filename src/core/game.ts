@@ -483,14 +483,12 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
     if (Math.abs(e.x - u.x) > stats.range)
       approach(u, Math.max(gate.x, Math.min(e.x, limit)), stats.speed);
     else if (!u.cool) {
+      const elementFactor = multiplier(affinity[u.crop], elements[s.wave - 1]);
       const damage = hit(
         e,
         Math.max(
           1,
-          Math.floor(
-            (stats.damage + s.power + boost) *
-              multiplier(affinity[u.crop], elements[s.wave - 1]),
-          ),
+          Math.floor((stats.damage + s.power + boost) * elementFactor),
         ),
       );
       u.cool = stats.interval;
@@ -505,6 +503,7 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
         to: battlePoint(e),
         amount: damage,
         ranged: stats.range > 1,
+        advantage: elementFactor > 1,
         defeated: !e.hp,
         gold: !e.hp ? def.bounty : undefined,
       });

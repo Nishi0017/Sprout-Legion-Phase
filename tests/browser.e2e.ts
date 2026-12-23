@@ -1207,3 +1207,105 @@ for (const mobile of [false, true]) {
     await page.close();
   });
 }
+
+for (const reducedMotion of [false, true]) {
+  test(`討伐で資金が即時反映され、${reducedMotion ? "動きを減らす設定でコインは飛ばない" : "コイン演出と効果音が出る"}`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      viewport: reducedMotion
+        ? { width: 360, height: 740 }
+        : { width: 1280, height: 820 },
+      hasTouch: reducedMotion,
+      reducedMotion: reducedMotion ? "reduce" : "no-preference",
+    });
+    const game = initial();
+    game.plots[0].stage = "ready";
+    await page.addInitScript(
+      (raw) => {
+        if (!localStorage.getItem("sprout-legion.save"))
+          localStorage.setItem("sprout-legion.save", raw);
+        const frequencies: number[] = [];
+        const flights: Node[] = [];
+        Object.assign(window, { frequencies, flights });
+        new MutationObserver((records) => {
+          for (const record of records)
+            for (const node of record.addedNodes)
+              if (
+                node instanceof HTMLElement &&
+                node.classList.contains("gold-flight")
+              )
+                flights.push(node);
+        }).observe(document, { childList: true, subtree: true });
+        const create = AudioContext.prototype.createOscillator;
+        AudioContext.prototype.createOscillator = function () {
+          const tone = create.call(this);
+          const setFrequency = tone.frequency.setValueAtTime.bind(
+            tone.frequency,
+          );
+          tone.frequency.setValueAtTime = (value, time) => {
+            frequencies.push(value);
+            return setFrequency(value, time);
+          };
+          return tone;
+        };
+      },
+      encode(game, Date.now()),
+    );
+    await page.goto("/");
+    const canvas = page.locator("#world canvas");
+    await expect(canvas).toBeVisible();
+    const press = (name: string) => {
+      const button = page.getByRole("button", { name, exact: true });
+      return reducedMotion ? button.tap() : button.click();
+    };
+    if (!reducedMotion) {
+      await press("保存・案内");
+      await press("効果音 OFF");
+      await expect(
+        page.getByRole("button", { name: "効果音 ON" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await press("閉じる");
+    }
+    await press("収穫");
+    const box = (await canvas.boundingBox())!;
+    const zoom = box.height / 256;
+    const x = box.x + (reducedMotion ? box.width / 2 - 16 * zoom : 112 * zoom);
+    const y = box.y + 112 * zoom;
+    if (reducedMotion) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await press("戦場");
+    const balance = page.locator("header strong");
+    await expect(balance).toHaveText("55 G", { timeout: 16000 });
+    await expect(page.locator(".gold-gain")).toHaveText("+5 G");
+    const played = () =>
+      page.evaluate(
+        () => (window as unknown as { frequencies: number[] }).frequencies,
+      );
+    const coins = () =>
+      page.evaluate(
+        () => (window as unknown as { flights: Node[] }).flights.length,
+      );
+    if (reducedMotion) {
+      expect(await coins()).toBe(0);
+      expect(await played()).toEqual([]);
+    } else {
+      expect(await coins()).toBe(1);
+      expect(await played()).toEqual(expect.arrayContaining([150, 205, 1047]));
+    }
+    await page.screenshot({ path: test.info().outputPath("gold-impact.png") });
+    await expect(balance).toHaveText("75 G", { timeout: 20000 });
+    await expect(
+      page.getByRole("region", { name: "初攻略の報酬" }),
+    ).toContainText("＋25 G");
+    if (!reducedMotion) {
+      expect(await played()).toEqual(expect.arrayContaining([523, 659, 784]));
+      await press("保存・案内");
+      await press("効果音 ON");
+      await expect(
+        page.getByRole("button", { name: "効果音 OFF" }),
+      ).toHaveAttribute("aria-pressed", "false");
+    }
+    await page.close();
+  });
+}
