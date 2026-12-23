@@ -252,7 +252,7 @@ export function decode(raw: string): Save {
     !unique(plots) ||
     !unique(targets) ||
     tiles.some((n) => n >= 64 * s.lots || n === economy.exit) ||
-    layout(structuredClone(s)) ||
+    layout(structuredClone(s), true) ||
     !s.unlocked.includes("slime") ||
     s.units.length > active(s) ||
     s.best + 1 < s.wave ||

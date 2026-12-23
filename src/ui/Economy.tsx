@@ -6,6 +6,7 @@ import type { State, command } from "../core/game";
 import {
   cartCapacity,
   beds,
+  residents,
   price,
   stockLimit,
   holdLimit,
@@ -51,7 +52,7 @@ export function Economy({
         <>
           <p>
             {source === null
-              ? "区画を選択　住宅 " + s.workers.length + "/" + beds(s) + " 人"
+              ? "区画を選択　住宅 " + residents(s) + "/" + beds(s) + " 人"
               : "移動先の空きマスを選択"}
           </p>
           <div className="land">

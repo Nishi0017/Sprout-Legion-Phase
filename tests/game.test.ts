@@ -370,11 +370,10 @@ it("倉庫満杯なら手動・台車の回収を停止し、売却で再開す�
   run(s, 2);
   expect(s.cart.field?.x).toBeGreaterThan(7);
   s.stock = stockLimit(s);
-  const stopped = structuredClone(s.cart);
   expect(pick(s, material)).toContain("満杯");
   expect(pick(s, soul)).toContain("満杯");
   run(s, 10);
-  expect(s.cart).toEqual(stopped);
+  expect(s.cart.field).toBeNull();
   expect(s.drops).toHaveLength(2);
   expect(command(s, { type: "sell" })).toBe("");
   expect(s.money).toBe("70");
@@ -986,4 +985,29 @@ it("戦闘演出の有無で状態が一致し、初攻略と周回の報酬内�
     bonus: 0,
   });
   expect(shown.money).toBe("89");
+});
+
+it("回収係が住宅を使い、旧セーブの定員超過も雇用を維持して読み込める", () => {
+  const s = staffed();
+  s.money = "300";
+  expect(command(s, { type: "hireCollector" })).toContain("住宅");
+  s.collector = true;
+  const legacy = decode(encode(s, 0)).state;
+  expect(legacy.collector).toBe(true);
+  expect(legacy.workers).toHaveLength(3);
+  expect(command(legacy, { type: "hire", job: "plant" })).toContain("住宅");
+  expect(command(legacy, { type: "level", tile: 33 })).toBe("");
+  expect(command(legacy, { type: "fireCollector" })).toBe("");
+  expect(command(legacy, { type: "hireCollector" })).toBe("");
+});
+
+it("敵の進路は個体ごとに異なり、保存後も同じ進路を進む", () => {
+  const s = initial();
+  command(s, { type: "wave", wave: 1 });
+  run(s, 20);
+  expect(new Set(s.enemies.map((enemy) => enemy.y)).size).toBe(3);
+  const copy = decode(encode(s, 0)).state;
+  run(s, 20);
+  run(copy, 20);
+  expect(copy.enemies).toEqual(s.enemies);
 });

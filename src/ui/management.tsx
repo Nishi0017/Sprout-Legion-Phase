@@ -1,5 +1,5 @@
 import { guidance } from "../core/tutorial";
-import { beds } from "../core/estate";
+import { beds, residents } from "../core/estate";
 import { useState } from "react";
 import {
   methods,
@@ -19,7 +19,7 @@ export function Staff({ s, send }: Props) {
   return (
     <>
       <h2>
-        住宅　{s.workers.length} / {beds(s)} 人
+        住宅　{residents(s)} / {beds(s)} 人
       </h2>
       {guidance(s)?.target === "staff" && (
         <p className="lesson">
@@ -43,7 +43,7 @@ export function Staff({ s, send }: Props) {
             <small>× {s.workers.filter((w) => w.job === job).length}</small>
           </span>
           <button
-            disabled={s.workers.length >= beds(s)}
+            disabled={residents(s) >= beds(s)}
             className={
               job === "plant" && guidance(s)?.target === "staff"
                 ? "suggest"
@@ -58,9 +58,10 @@ export function Staff({ s, send }: Props) {
       ))}
       <div className="row">
         <span>
-          回収係 <small>台車に専任・住宅枠不要</small>
+          回収係 <small>台車に専任・住宅1枠</small>
         </span>
         <button
+          disabled={!s.collector && residents(s) >= beds(s)}
           onClick={() =>
             send({ type: s.collector ? "fireCollector" : "hireCollector" })
           }
@@ -70,7 +71,7 @@ export function Staff({ s, send }: Props) {
             : `回収係を雇用 ${economy.collectorCost} G`}
         </button>
       </div>
-      {s.workers.length === beds(s) && <p>住宅が満員です</p>}
+      {residents(s) >= beds(s) && <p>住宅が満員です</p>}
       {s.workers.length > 0 && (
         <h3>
           勤務中 <small>解雇時の返金なし</small>

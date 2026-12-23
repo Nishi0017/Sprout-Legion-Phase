@@ -15,6 +15,7 @@ import {
   bed,
   point,
   beds,
+  residents,
   active,
   entrance,
   manage,
@@ -213,7 +214,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       special(a.job) ? !s.studies.includes(a.job) : !Object.hasOwn(jobs, a.job)
     )
       return "職種が無効です";
-    if (s.workers.length >= beds(s)) return "住宅が満員です";
+    if (residents(s) >= beds(s)) return "住宅が満員です";
     const price = hireCost(s, a.job);
     if (new Decimal(s.money).lt(price)) return "雇用資金が不足しています";
     s.money = new Decimal(s.money).sub(price).toString();
@@ -377,6 +378,17 @@ function walk(u: Unit, x: number, y: number, speed: number) {
   u.x += (x - u.x) * ratio;
   u.y += (y - u.y) * ratio;
 }
+// Give each unit a reproducible route while keeping forward speed and combat range.
+function approach(u: Unit, x: number, speed: number) {
+  walk(u, x, u.y, speed);
+  const phase = (u.id * 2.399963) % (2 * Math.PI);
+  const spread = Math.min(1, Math.max(0, (u.x - gate.x) / 2));
+  const targetY =
+    gate.y +
+    spread *
+      (Math.sin(u.x * 0.8 + phase) * 0.95 + Math.sin(u.x * 1.6 - phase) * 0.35);
+  u.y += Math.max(-speed, Math.min(speed, targetY - u.y));
+}
 function nearest(from: Unit, targets: Unit[]) {
   return targets
     .filter((t) => t.hp > 0)
@@ -459,7 +471,7 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
         ? Infinity
         : front - (stats.range > 1 ? 2 : 0.15);
     if (Math.abs(e.x - u.x) > stats.range)
-      walk(u, Math.max(gate.x, Math.min(e.x, limit)), gate.y, stats.speed);
+      approach(u, Math.max(gate.x, Math.min(e.x, limit)), stats.speed);
     else if (!u.cool) {
       const damage = hit(
         e,
@@ -501,7 +513,7 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
         s.units.filter((u) => u.x >= gate.x),
       );
     const x = target?.x ?? gate.x;
-    if (Math.abs(e.x - x) > foe.range) walk(e, x, gate.y, foe.speed);
+    if (Math.abs(e.x - x) > foe.range) approach(e, x, foe.speed);
     else if (!e.cool) {
       if (target) {
         const damage = hit(

@@ -3,7 +3,7 @@ import type { Victory } from "../core/battleEvents";
 import { collectionFull } from "../core/drops";
 import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
-import { active, beds } from "../core/estate";
+import { active, beds, residents } from "../core/estate";
 import { full, nextBattle } from "../core/game";
 import { WaveTrack } from "./WaveTrack";
 import { bossWave, waveLabel, elements, waves } from "../content/rules";
@@ -237,7 +237,7 @@ function App() {
         </nav>
         <div className="management">
           <button className={mark("staff")} onClick={() => open("staff")}>
-            雇用 {s.workers.length}/{beds(s)}
+            雇用 {residents(s)}/{beds(s)}
           </button>
           <button onClick={() => open("plan")}>栽培設定</button>
           <button className={mark("economy")} onClick={() => open("economy")}>

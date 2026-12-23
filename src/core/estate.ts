@@ -128,10 +128,13 @@ export function dispatch(s: State, u: Unit) {
   if (s.units.length < active(s)) s.units.push(u);
   else s.queue.push(u);
 }
-export function layout(s: State) {
+export const residents = (s: State) => s.workers.length + Number(s.collector);
+
+export function layout(s: State, legacyHousing = false) {
   s.blocked = s.sites.filter((b) => b.kind !== "road").map((b) => b.tile);
   if (!s.plots.length || !beds(s)) return "畑と住宅を各1つ残してください";
-  if (beds(s) < s.workers.length) return "雇用人数が住宅定員を超えます";
+  if (beds(s) < (legacyHousing ? s.workers.length : residents(s)))
+    return "雇用人数が住宅定員を超えます";
   if (stockLimit(s) < s.stock + s.cart.load || holdLimit(s) < s.held.length)
     return "倉庫の空きが足りません";
   const seen = new Set([rule.exit]),
@@ -159,6 +162,7 @@ export function manage(s: State, a: Management): string {
   const money = new Decimal(s.money);
   if (a.type === "hireCollector") {
     if (s.collector) return "回収係は雇用済みです";
+    if (residents(s) >= beds(s)) return "住宅が満員です";
     if (money.lt(rule.collectorCost)) return "雇用資金が不足しています";
     s.money = money.sub(rule.collectorCost).toString();
     s.collector = true;
@@ -309,7 +313,8 @@ export const cartDuration = (tile: number, s: State) =>
 
 export function transport(s: State) {
   const c = s.cart;
-  if (!s.collector || s.stock >= stockLimit(s)) return;
+  if (!s.collector) return;
+  const full = s.stock >= stockLimit(s);
   if (c.progress) {
     if (++c.progress >= cartDuration(c.next, s)) {
       c.tile = c.next;
@@ -322,11 +327,12 @@ export function transport(s: State) {
     return;
   }
   if (!c.load && c.tile === rule.exit) return;
-  const goals = c.load
-    ? s.sites
-        .filter((b) => b.kind === "store")
-        .flatMap((b) => adjacent(b.tile, s.lots))
-    : [rule.exit];
+  const goals =
+    c.load && !full
+      ? s.sites
+          .filter((b) => b.kind === "store")
+          .flatMap((b) => adjacent(b.tile, s.lots))
+      : [rule.exit];
   if (goals.includes(c.tile)) {
     s.stock += c.load;
     c.load = 0;

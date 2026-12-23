@@ -15,6 +15,7 @@ export class MapScene extends Phaser.Scene {
   private timer = 0;
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private effects!: BattleEffects;
+  private groundDrops!: Phaser.GameObjects.Graphics;
   private bars!: Phaser.GameObjects.Graphics;
   private last = new Map<number, [number, number]>();
   private applyBeds: ((indices: number[]) => void) | null = null;
@@ -54,7 +55,8 @@ export class MapScene extends Phaser.Scene {
   }
   create() {
     artwork(this, this.state);
-    this.add.image(0, 0, "ground").setOrigin(0);
+    this.add.image(0, 0, "ground").setOrigin(0).setDepth(-2);
+    this.groundDrops = this.add.graphics().setDepth(-1);
     this.bars = this.add.graphics().setDepth(5);
     this.effects = new BattleEffects(this);
     this.cameras.main.setBounds(0, 0, 768, 768);
@@ -387,21 +389,25 @@ export class MapScene extends Phaser.Scene {
     };
     s.units.forEach((u, i) => draw(u, i, true));
     s.enemies.forEach((u, i) => draw(u, i, false));
+    const drops = this.groundDrops.clear();
     for (const item of s.drops) {
       const x = pixel(item.x),
         y = pixel(item.y);
       const left = item.expires - s.clock;
       const color = item.soul ? 0x79efff : 0xffd36f;
-      g.fillStyle(0x302c43, 0.8).fillCircle(x, y, 9);
-      g.fillStyle(color, left <= 50 && Math.floor(s.clock / 3) % 2 ? 0.45 : 1);
-      if (item.soul)
-        g.fillTriangle(x, y - 7, x - 5, y + 2, x + 5, y + 2).fillCircle(
-          x,
-          y + 1,
-          4,
-        );
-      else g.fillRect(x - 5, y - 5, 10, 10);
-      g.fillRect(x - 7, y + 9, Math.ceil((14 * left) / economy.dropTicks), 2);
+      drops.fillStyle(0x302c43, 0.8).fillCircle(x, y, 5);
+      drops.fillStyle(
+        color,
+        left <= 50 && Math.floor(s.clock / 3) % 2 ? 0.45 : 1,
+      );
+      if (item.soul) drops.fillTriangle(x, y - 4, x - 3, y + 2, x + 3, y + 2);
+      else drops.fillRect(x - 3, y - 3, 6, 6);
+      drops.fillRect(
+        x - 4,
+        y + 6,
+        Math.ceil((8 * left) / economy.dropTicks),
+        1,
+      );
     }
     this.effects.draw(time);
     for (const [key, sprite] of this.sprites)
