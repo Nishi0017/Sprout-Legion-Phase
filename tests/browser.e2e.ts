@@ -403,9 +403,11 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
   await tap("生き物の里に進む");
   for (const name of ["牧場研究 80 G", "池研究 90 G", "釣り場研究 100 G"])
     await tap(name);
-  await tap("釣具 0 ＋3");
-  await tap("閉じる");
-  await tap("建設");
+  await tap("釣具を加工 ＋3");
+  await tap("牧場を建設 160 G");
+  await expect(
+    page.getByRole("button", { name: "牧場 160 G", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   for (const [i, name] of [
     "牧場 160 G",
     "池 140 G",
@@ -439,7 +441,7 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
 }) => {
   const page = await browser.newPage({
     hasTouch: true,
-    viewport: { width: 390, height: 844 },
+    viewport: { width: 360, height: 844 },
   });
   await page.goto("/");
   const tap = (name: string) =>
@@ -461,8 +463,9 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
   const open = async () => {
     await page.reload();
     await tap("経営");
-    await tap("里");
-    await page.locator("summary").filter({ hasText: "生命研究所" }).tap();
+    await tap("研究");
+    await tap("生命研究所へ");
+    await expect(page.locator(".life-lab")).toHaveAttribute("open", "");
   };
   await open();
   await tap("住み込み研究員を雇用 120 G");
@@ -472,15 +475,44 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
     });
     await tap(name);
   }
+  await tap("生産");
+  const picker = page.getByLabel("生産レシピ");
+  await picker.selectOption("queen");
+  await expect(
+    page.getByRole("button", { name: "祭壇・星の大精霊（回復）を生産" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByText("未来生命工学で解放", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("所持 0体 / 必要 2体 ＋予備1体")).toBeVisible();
+  await expect(page.getByText("不足 3体", { exact: true })).toBeVisible();
+  await picker.selectOption("forge");
+  const produce = page.getByRole("button", {
+    name: "工房・炉心ゴーレム（支援）を生産",
+  });
+  await expect(produce).toBeDisabled();
+  await expect(page.getByText("不足 2個", { exact: true })).toBeVisible();
+  await tap("加工へ");
   await tap("部品を加工（素材2）");
+  await tap("生産");
+  await expect(picker).toHaveValue("forge");
+  await expect(produce).toBeDisabled();
+  await expect(page.getByText("不足 1個", { exact: true })).toBeVisible();
+  await tap("加工へ");
   await tap("部品を加工（素材2）");
-  await tap("工房・炉心ゴーレム（支援）");
+  await tap("生産");
+  await expect(produce).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath("recipe.png") });
+  await produce.tap();
   await open();
   await expect(
     page.getByRole("button", { name: "炉心ゴーレム出撃" }),
   ).toBeEnabled({ timeout: 12000 });
   await tap("炉心ゴーレム出撃");
   await expect(page.locator("header")).toContainText("軍団 1/12");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
   await page.close();
 });
 

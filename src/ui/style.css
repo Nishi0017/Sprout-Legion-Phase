@@ -759,3 +759,82 @@ button:focus-visible {
     grid-column: span 2;
   }
 }
+
+.economy-navigation,
+.economy-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.economy-card-row {
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.economy-card {
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid #536f64;
+  border-radius: 8px;
+  background: #233e40;
+}
+.economy-card h3,
+.economy-card h4 {
+  margin: 0 0 6px;
+}
+.economy-warning {
+  color: #ffbd91;
+}
+.requirements {
+  margin: 8px 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.requirement {
+  display: grid;
+  grid-template-columns: minmax(80px, 0.8fr) minmax(0, 1.2fr);
+  gap: 5px 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #536558;
+}
+.requirement dt {
+  font-weight: bold;
+  color: #f4e5bd;
+}
+.requirement dd {
+  min-width: 0;
+  margin: 0;
+}
+.requirement dd span,
+.requirement dd strong,
+.requirement dd small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.requirement dd strong {
+  color: #ffd298;
+  font-size: 13px;
+}
+.requirement dd small {
+  color: #bcdad0;
+}
+.requirement button {
+  margin-top: 4px;
+}
+.recipe-picker {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.recipe-picker select {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid #80988e;
+  border-radius: 6px;
+  background: #1d3238;
+  color: #fff1cf;
+  font: inherit;
+}

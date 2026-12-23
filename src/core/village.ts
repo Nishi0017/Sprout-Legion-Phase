@@ -7,6 +7,7 @@ import {
   farm,
 } from "../content/rules";
 import { holdLimit, active, dispatch, point, type Structure } from "./estate";
+import { missingAmount, type Requirement } from "./requirements";
 import type { State, Unit } from "./game";
 export type Batch = {
   parent?: Unit;
@@ -40,6 +41,16 @@ export function locked(s: State) {
 export function capacity(b: Structure) {
   return b.kind === "pond" ? b.level + 1 : b.level;
 }
+export function facilityInputs(b: Structure): Requirement[] {
+  const p = b.batch;
+  if (!p || p.ready.length || p.remaining) return [];
+  if (b.kind === "ranch" && !p.parent) return [{ resource: "mash", amount: 1 }];
+  if (b.kind === "pier") return [{ resource: "gear", amount: 1 }];
+  if (b.kind === "pond" && !p.fry)
+    return [{ resource: "gold", amount: rules.fryCost * capacity(b) }];
+  return [{ resource: "feed", amount: p.fry || 1 }];
+}
+
 export function shortage(s: State, b: Structure) {
   const p = b.batch!;
   if (p.ready.length)
@@ -47,16 +58,19 @@ export function shortage(s: State, b: Structure) {
       ? "出撃待ち満員"
       : "";
   if (p.remaining) return "育成・釣り中";
-  if (b.kind === "ranch" && !p.parent)
-    return s.held.some((u) => u.crop === "mash")
-      ? ""
-      : "親用マッシュを取り置いてください";
-  if (b.kind === "pier") return s.gear ? "" : "釣具不足";
-  if (b.kind === "pond" && !p.fry)
-    return Number(s.money) < rules.fryCost * capacity(b)
-      ? "稚体の購入資金不足"
-      : "";
-  return s.feed < (p.fry || 1) ? "餌不足" : "";
+  const missing = facilityInputs(b).find((need) => missingAmount(s, need));
+  switch (missing?.resource) {
+    case "mash":
+      return "親用マッシュを取り置いてください";
+    case "gear":
+      return "釣具不足";
+    case "gold":
+      return "稚体の購入資金不足";
+    case "feed":
+      return "餌不足";
+    default:
+      return "";
+  }
 }
 export function taskLabel(b: Structure) {
   const p = b.batch!;
@@ -132,10 +146,10 @@ export function villageCommand(s: State, a: VillageAction) {
     return "";
   }
   if (a.type === "craft") {
-    if (!s.stock) return "倉庫に敵素材が必要です";
+    if (s.stock < rules.craftCost) return "倉庫に敵素材が必要です";
     if (a.item !== "feed" && a.item !== "gear") return "不正なレシピ";
     if (s[a.item] + rules[a.item] > rules.limit) return "保管上限です";
-    s.stock--;
+    s.stock -= rules.craftCost;
     s[a.item] += rules[a.item];
     return "";
   }

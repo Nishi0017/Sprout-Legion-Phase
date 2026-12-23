@@ -113,6 +113,7 @@ export function special(k: string): k is Method {
 }
 export const specialists = Object.keys(methods) as Method[];
 export const villageRules = {
+  craftCost: 1,
   wave: 3,
   feed: 4,
   gear: 3,

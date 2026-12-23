@@ -158,6 +158,9 @@ export function layout(s: State, legacyHousing = false) {
   s.revision++;
   return "";
 }
+export const upgradeCost = (s: State, key: keyof typeof upgrades) =>
+  upgrades[key].cost * (1 + s[key]);
+
 export function manage(s: State, a: Management): string {
   const money = new Decimal(s.money);
   if (a.type === "hireCollector") {
@@ -182,7 +185,7 @@ export function manage(s: State, a: Management): string {
   if (a.type === "upgrade") {
     if (!Object.hasOwn(upgrades, a.key) || s[a.key] >= rule.maxLevel)
       return "研究上限です";
-    const cost = upgrades[a.key].cost * (1 + s[a.key]);
+    const cost = upgradeCost(s, a.key);
     if (money.lt(cost)) return "研究資金が不足しています";
     s.money = money.sub(cost).toString();
     s[a.key]++;

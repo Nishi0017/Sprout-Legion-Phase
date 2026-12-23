@@ -1,3 +1,4 @@
+import { missingAmount, type Requirement } from "./requirements";
 import Decimal from "break_eternity.js";
 import {
   labRules as rules,
@@ -41,6 +42,36 @@ export function advanceLab(s: State) {
     s.stock = rules.keep;
   }
 }
+export function recipeInputs(k: Life): Requirement[] {
+  const r = recipes[k];
+  const inputs: Requirement[] = [
+    { resource: "stock", amount: r.stock },
+    { resource: "slimeSoul", amount: r.souls },
+    { resource: "slime", amount: r.held, reserve: 1 },
+    { resource: "parts", amount: r.parts },
+    { resource: "fluid", amount: r.fluid },
+  ];
+  return inputs.filter(({ amount }) => amount > 0);
+}
+
+export function recipeBlock(s: State, k: Life) {
+  if (!s.advanced) return "里への昇格が必要です";
+  if (s.lab.era < recipes[k].era) return "未解放";
+  if (s.lab.product) return "設備使用中";
+  const missing = recipeInputs(k).filter((input) => missingAmount(s, input));
+  if (missing.some(({ resource }) => resource !== "slime"))
+    return "倉庫素材・加工品・スライム魂を確認してください";
+  if (missing.length)
+    return "取り置きスライムを消費分より1体多く確保してください";
+  return "";
+}
+export function dispatchBlock(s: State) {
+  if (!s.lab.product || s.lab.left) return "完成前です";
+  return s.units.length >= active(s) && s.queue.length >= farm.queue
+    ? "出撃待ち満員"
+    : "";
+}
+
 export function operate(s: State, k: LabAction["task"]) {
   const l = s.lab;
   if (!s.advanced) return "里への昇格が必要です";
@@ -65,9 +96,8 @@ export function operate(s: State, k: LabAction["task"]) {
     s.stock -= p.cost;
     l[k]++;
   } else if (k === "collect") {
-    if (!l.product || l.left) return "完成前です";
-    if (s.units.length >= active(s) && s.queue.length >= farm.queue)
-      return "出撃待ち満員";
+    const block = dispatchBlock(s);
+    if (block || !l.product) return block;
     dispatch(s, {
       id: s.nextId++,
       crop: l.product,
@@ -81,17 +111,9 @@ export function operate(s: State, k: LabAction["task"]) {
   } else {
     if (!Object.hasOwn(recipes, k)) return "未知のレシピです";
     const r = recipes[k];
-    if (l.product || l.era < r.era) return "設備使用中または未研究です";
-    if (
-      s.stock < r.stock ||
-      l.parts < r.parts ||
-      l.fluid < r.fluid ||
-      s.souls.slime < r.souls
-    )
-      return "倉庫素材・加工品・スライム魂を確認してください";
+    const error = recipeBlock(s, k);
+    if (error) return error;
     const held = s.held.filter((u) => u.crop === "slime");
-    if (r.held && held.length <= r.held)
-      return "取り置きスライムを消費分より1体多く確保してください";
     const used = held.slice(0, r.held);
     s.held = s.held.filter((u) => !used.includes(u));
     s.stock -= r.stock;

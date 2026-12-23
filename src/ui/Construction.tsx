@@ -12,6 +12,7 @@ import {
   price,
   type Placement,
 } from "../core/estate";
+import { missingAmount } from "../core/requirements";
 import type { command, State } from "../core/game";
 import type { MapScene } from "../rendering/map";
 
@@ -21,11 +22,20 @@ type Props = {
   scene: MapScene;
   send: (action: Parameters<typeof command>[1]) => boolean;
   close: () => void;
+  initialKind?: Building;
 };
 
-export function Construction({ state, scene, send, close }: Props) {
+export function Construction({
+  state,
+  scene,
+  send,
+  close,
+  initialKind,
+}: Props) {
   const [tile, select] = useState<number | null>(null);
-  const [tool, setTool] = useState<Tool | null>(null);
+  const [tool, setTool] = useState<Tool | null>(
+    initialKind ? { kind: initialKind } : null,
+  );
   const [feedback, setFeedback] = useState("");
   const site = state.sites.find((b) => b.tile === tile);
   const index = state.plots.findIndex((p) => p.tile === tile);
@@ -40,6 +50,17 @@ export function Construction({ state, scene, send, close }: Props) {
         ? { type: "move", tile: source, to: tile }
         : { type: "build", tile, kind };
   const error = action ? placementError(state, action) : "";
+  const missing =
+    action?.type === "build"
+      ? missingAmount(state, {
+          resource: "gold",
+          amount: buildings[action.kind].cost,
+        })
+      : 0;
+  const costHint =
+    error === "資金が不足しています" && missing > 0
+      ? `${error}（不足 ${missing} G）`
+      : error;
   const farmTile = tile !== null && tile >= 0 && tile < state.lots * 64;
   const position = farmTile
     ? `列 ${(tile % 8) + 1}・行 ${Math.floor(tile / 8) + 1}`
@@ -114,7 +135,7 @@ export function Construction({ state, scene, send, close }: Props) {
               ? (kind ? buildings[kind].name + "　" : "") +
                 (tile === null
                   ? "配置先をマップで選択"
-                  : [position, error || "配置できます"]
+                  : [position, costHint || "配置できます"]
                       .filter(Boolean)
                       .join("　"))
               : site

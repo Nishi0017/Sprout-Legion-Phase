@@ -1,80 +1,169 @@
+import { labRules, processing } from "../content/life";
 import { collectionFull, groundMaterials } from "../core/drops";
+import { Requirements, type Travel } from "./Requirements";
+import { missingAmount } from "../core/requirements";
 import { Village } from "./Village";
 import { useState } from "react";
 import type { State, command } from "../core/game";
-import { cartCapacity, stockLimit, holdLimit } from "../core/estate";
-import { crops, economy, upgrades, affinity } from "../content/rules";
+import {
+  cartCapacity,
+  stockLimit,
+  holdLimit,
+  upgradeCost,
+} from "../core/estate";
+import {
+  crops,
+  economy,
+  upgrades,
+  affinity,
+  fighters,
+  type Method,
+  type Species,
+} from "../content/rules";
 
 export function Economy({
   s,
   send,
+  go,
+  place,
 }: {
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
+  go: Travel;
+  place: (method: Method) => void;
 }) {
   const [tab, choose] = useState("在庫");
+  const [showLab, setShowLab] = useState(false);
+  const material = groundMaterials(s);
   return (
     <>
       <h2>経営　{s.money} G</h2>
-      <div className="row">
+      <div className="economy-navigation" role="group" aria-label="経営の操作">
         {["在庫", "研究", "里"].map((name) => (
           <button
             key={name}
             aria-pressed={tab === name}
-            onClick={() => choose(name)}
+            onClick={() => {
+              choose(name);
+              setShowLab(false);
+            }}
           >
             {name}
           </button>
         ))}
       </div>
-      {tab === "里" && <Village s={s} send={send} />}
+      {tab === "里" && (
+        <Village s={s} send={send} go={go} place={place} showLab={showLab} />
+      )}
       {tab === "在庫" && (
         <>
-          <h3>敵素材　単価 {economy.sale} G</h3>
-          <p>
-            未回収 {groundMaterials(s)}/{economy.buffer}　運搬中 {s.cart.load}/
-            {cartCapacity(s)}
-            　倉庫 {s.stock}/{stockLimit(s)}
-          </p>
-          <p>
-            未回収の魂 {s.drops.length - groundMaterials(s)}
-            　光をタップするか回収係を待ってください。
-          </p>
-          {collectionFull(s) && (
+          <div className="economy-card">
+            <h3>敵素材</h3>
             <p>
-              倉庫に空きがありません。売却・加工・倉庫の増設で回収を再開します。
+              倉庫 {s.stock}/{stockLimit(s)}　運搬中 {s.cart.load}/
+              {cartCapacity(s)}　未回収 {material}/{economy.buffer}
             </p>
-          )}
-          <button disabled={!s.stock} onClick={() => send({ type: "sell" })}>
-            倉庫素材を売却 ＋{s.stock * economy.sale} G
-          </button>
-          <h3>
-            取り置き {s.held.length}/{holdLimit(s)}
-          </h3>
-          <p>建設で畑を選び、目標を下げると出撃します。</p>
-          {s.unlocked.map((k) => (
-            <div className="row" key={k}>
-              {crops[k].name}　保管 {s.held.filter((u) => u.crop === k).length}
-              　魂 {s.souls[k]}
+            {collectionFull(s) && (
+              <p className="economy-warning">
+                倉庫満杯。売却・加工・倉庫増設で回収を再開できます。
+              </p>
+            )}
+            {s.lab.auto && (
+              <p>自動売却中。倉庫の素材を{labRules.keep}個残します。</p>
+            )}
+            <div className="economy-navigation">
+              <button onClick={() => go("battle")}>戦場へ</button>
+              <button
+                disabled={!s.stock}
+                onClick={() => send({ type: "sell" })}
+              >
+                倉庫素材を売却 ＋{s.stock * economy.sale} G
+              </button>
             </div>
-          ))}
+          </div>
+          <div className="economy-card">
+            <h3>魂</h3>
+            <p>戦場の未回収 {s.drops.length - material}個</p>
+            {(Object.keys(fighters) as Species[])
+              .filter((k) => s.souls[k] > 0)
+              .map((k) => (
+                <div className="economy-card-row" key={k}>
+                  <span>{fighters[k].name}</span>
+                  <b>{s.souls[k]}個</b>
+                </div>
+              ))}
+          </div>
+          {s.advanced && (
+            <div className="economy-card">
+              <h3>加工品</h3>
+              <p>
+                餌 {s.feed}個　釣具 {s.gear}個
+              </p>
+              {s.lab.era >= processing.parts.era && (
+                <p>
+                  部品 {s.lab.parts}個　培養液 {s.lab.fluid}個
+                </p>
+              )}
+            </div>
+          )}
+          <div className="economy-card">
+            <h3>
+              取り置き {s.held.length}/{holdLimit(s)}
+            </h3>
+            {s.unlocked.map((k) => (
+              <div className="economy-card-row" key={k}>
+                <span>{crops[k].name}</span>
+                <b>{s.held.filter((u) => u.crop === k).length}体</b>
+              </div>
+            ))}
+            <button onClick={() => go("reserve")}>取り置き設定へ</button>
+          </div>
         </>
       )}
       {tab === "研究" && (
         <>
-          {(["power", "army", "haul"] as const).map((key) => (
-            <div className="row" key={key}>
-              {upgrades[key].name} Lv.{s[key]}
-              <button
-                disabled={s[key] >= economy.maxLevel}
-                onClick={() => send({ type: "upgrade", key })}
-              >
-                {s[key] >= economy.maxLevel
-                  ? "完了"
-                  : upgrades[key].cost * (1 + s[key]) + " G"}
-              </button>
-            </div>
-          ))}
+          <h3>全体強化</h3>
+          {(["power", "army", "haul"] as const).map((key) => {
+            const max = s[key] >= economy.maxLevel;
+            const need = {
+              resource: "gold",
+              amount: upgradeCost(s, key),
+            } as const;
+            return (
+              <div className="economy-card" key={key}>
+                <h4>
+                  {upgrades[key].name}{" "}
+                  <small>
+                    Lv.{s[key]}/{economy.maxLevel}
+                  </small>
+                </h4>
+                {key === "haul" && <p>現在の積載量　{cartCapacity(s)}個</p>}
+                {!max && <Requirements s={s} needs={[need]} sources={false} />}
+                <button
+                  disabled={max || !!missingAmount(s, need)}
+                  onClick={() => send({ type: "upgrade", key })}
+                >
+                  {max ? "強化完了" : `強化 ${need.amount} G`}
+                </button>
+              </div>
+            );
+          })}
+          <div className="economy-card">
+            <h4>時代研究と施設</h4>
+            <p>
+              {s.advanced
+                ? "研究ポイントで時代を進め、新しい加工・生産方法を解放します。"
+                : "Wave 1-3攻略とマッシュ研究で里に進めます。"}
+            </p>
+            <button
+              onClick={() => {
+                choose("里");
+                setShowLab(s.advanced);
+              }}
+            >
+              {s.advanced ? "生命研究所へ" : "里の解放条件へ"}
+            </button>
+          </div>
           <p>
             火 → 草 → 水 → 火 の順で有利。攻撃は有利で1.5倍、不利で0.75倍です。
           </p>

@@ -722,7 +722,8 @@ it("Phase 4の形式から畑・資金・取り置きを維持して移行", () 
   expect(loaded.state.souls.slime).toBe(2);
 });
 
-import type { LabAction } from "../src/core/life";
+import { recipeInputs, type LabAction } from "../src/core/life";
+import { missingAmount } from "../src/core/requirements";
 import { economy } from "../src/content/rules";
 function labGame() {
   const s = initial();
@@ -1031,4 +1032,29 @@ it("敵の進路は個体ごとに異なり、保存後も同じ進路を進む"
   run(s, 20);
   run(copy, 20);
   expect(copy.enemies).toEqual(s.enemies);
+});
+
+it("レシピの不足数に予備個体を含め、必要数が揃うと予備を残して生産する", () => {
+  const s = labGame();
+  const recipe = "queen";
+  Object.assign(s.lab, { era: 3, scientist: true, parts: 1, fluid: 1 });
+  s.souls.slime = 4;
+  command(s, { type: "reserve", index: 0, crop: "slime", count: 3 });
+  const requirements = recipeInputs(recipe);
+  const reserved = requirements.find((need) => need.resource === "slime")!;
+  expect(missingAmount(s, reserved)).toBe(3);
+  for (let i = 0; i < 2; i++) {
+    grow(s);
+    harvest(s);
+  }
+  const before = structuredClone(s);
+  expect(missingAmount(s, reserved)).toBe(1);
+  expect(task(s, recipe)).toContain("1体多く");
+  expect(s).toEqual(before);
+  grow(s);
+  harvest(s);
+  expect(requirements.every((need) => missingAmount(s, need) === 0)).toBe(true);
+  expect(task(s, recipe)).toBe("");
+  expect(s.held).toHaveLength(1);
+  expect(s.souls.slime).toBe(0);
 });

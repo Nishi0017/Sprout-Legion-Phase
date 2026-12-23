@@ -1,87 +1,184 @@
+import { useState } from "react";
 import {
   eras,
-  labRules as rules,
+  labRules,
   life,
   processing,
   products,
   recipes,
   research,
+  type Life,
 } from "../content/life";
+import {
+  dispatchBlock,
+  recipeBlock,
+  recipeInputs,
+  type LabAction,
+} from "../core/life";
+import { missingAmount } from "../core/requirements";
 import type { State } from "../core/game";
-import type { LabAction } from "../core/life";
-export function Lab({ s, send }: { s: State; send: (a: LabAction) => void }) {
+import { Requirements, type SupplyRoute, type Travel } from "./Requirements";
+
+const sections = ["時代研究", "加工", "生産"] as const;
+const unlocks = [
+  "祭壇と召喚",
+  "工房・部品加工・自動売却",
+  "培養槽・培養液加工・上位レシピ",
+];
+const slots = [
+  { key: "parts", ...processing.parts },
+  { key: "fluid", ...processing.fluid },
+] as const;
+
+export function Lab({
+  s,
+  send,
+  go,
+  openByDefault,
+}: {
+  s: State;
+  send: (a: LabAction) => void;
+  go: Travel;
+  openByDefault: boolean;
+}) {
   const l = s.lab;
+  const [tab, choose] = useState<(typeof sections)[number]>("時代研究");
+  const [recipe, select] = useState<Life>("fairy");
   const act = (task: LabAction["task"]) => send({ type: "lab", task });
+  const route = (place: SupplyRoute) =>
+    place === "processing" ? choose("加工") : go(place);
+  const selected = recipes[recipe];
+  const block = recipeBlock(s, recipe);
+  const departure = dispatchBlock(s);
+  const hire = { resource: "gold", amount: labRules.hire } as const;
   return (
-    <details>
+    <details className="life-lab" open={openByDefault || undefined}>
       <summary>生命研究所　{eras[l.era]}</summary>
-      {l.scientist ? (
-        <p>
-          研究員 1人　研究 {l.points} pt（3秒ごとに＋1、上限 {rules.cap}）
-        </p>
-      ) : (
-        <button onClick={() => act("hire")}>
-          住み込み研究員を雇用 {rules.hire} G
-        </button>
-      )}
-      {research[l.era] && (
-        <button
-          disabled={l.points < research[l.era]}
-          onClick={() => act("study")}
-        >
-          {eras[l.era + 1]}へ進む {research[l.era]} pt
-        </button>
-      )}
-      <p>
-        魔法農業で祭壇、魔導産業で工房と自動売却、未来生命工学で培養槽を解放します。
-      </p>
-      {l.era >= 2 && (
-        <button onClick={() => act("auto")}>
-          倉庫素材を{rules.keep}個残して自動売却　{l.auto ? "ON" : "OFF"}
-        </button>
-      )}
-      {(["parts", "fluid"] as const).map(
-        (k) =>
-          l.era >= processing[k].era && (
-            <button key={k} onClick={() => act(k)}>
-              {processing[k].name}を加工（素材{processing[k].cost}）
-            </button>
-          ),
-      )}
-      <p>
-        素材 {s.stock}　部品 {l.parts}　培養液 {l.fluid}
-        <br />
-        スライム魂 {s.souls.slime}　取り置きスライム{" "}
-        {s.held.filter((u) => u.crop === "slime").length}体
-      </p>
-      <p>
-        戦闘で倒れたスライムの魂を使用。畑で取り置きを設定し、必要数＋1体を用意してください。開始時に消費し、同時に1体だけ育成できます。
-      </p>
+      <div
+        className="economy-navigation"
+        role="group"
+        aria-label="生命研究所の操作"
+      >
+        {sections.map((name) => (
+          <button
+            key={name}
+            aria-pressed={tab === name}
+            onClick={() => choose(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
       {l.product && (
-        <button disabled={!!l.left} onClick={() => act("collect")}>
-          {life[l.product].name}　
-          {l.left ? "残り" + Math.ceil(l.left / 10) + "秒" : "出撃"}
-        </button>
+        <div className="economy-card lab-product">
+          <h4>{life[l.product].name}</h4>
+          {l.left > 0 && <p>生産中　残り {Math.ceil(l.left / 10)} 秒</p>}
+          {!l.left && departure && <p>{departure}</p>}
+          <button disabled={!!departure} onClick={() => act("collect")}>
+            {life[l.product].name}出撃
+          </button>
+        </div>
       )}
-      {products.map((k) => {
-        const r = recipes[k],
-          d = life[k];
-        return (
-          l.era >= r.era && (
-            <div key={k}>
-              <button disabled={!!l.product} onClick={() => act(k)}>
-                {r.site}・{d.name}（{d.role}）
+      {tab === "時代研究" && (
+        <div className="economy-card">
+          <h4>{eras[l.era]}</h4>
+          {l.scientist ? (
+            <p>
+              研究員 1人　{l.points} pt（3秒ごとに＋1、上限 {labRules.cap}）
+            </p>
+          ) : (
+            <>
+              <Requirements s={s} needs={[hire]} />
+              <button
+                disabled={!!missingAmount(s, hire)}
+                onClick={() => act("hire")}
+              >
+                住み込み研究員を雇用 {labRules.hire} G
               </button>
-              <p>
-                {r.ticks / 10}秒　素材{r.stock}
-                {r.souls ? " 魂" + r.souls + " 取り置き" + r.held : ""}
-                {r.parts ? " 部品" + r.parts : ""}
-                {r.fluid ? " 培養液" + r.fluid : ""}
-              </p>
+            </>
+          )}
+          {research[l.era] ? (
+            <>
+              <p>次の時代で解放　{unlocks[l.era]}</p>
+              <Requirements
+                s={s}
+                needs={[{ resource: "points", amount: research[l.era] }]}
+              />
+              <button
+                disabled={l.points < research[l.era]}
+                onClick={() => act("study")}
+              >
+                {eras[l.era + 1]}へ進む {research[l.era]} pt
+              </button>
+            </>
+          ) : (
+            <p>すべての時代を研究済み</p>
+          )}
+          {l.era >= 2 && (
+            <button onClick={() => act("auto")}>
+              倉庫素材を{labRules.keep}個残して自動売却　{l.auto ? "ON" : "OFF"}
+            </button>
+          )}
+        </div>
+      )}
+      {tab === "加工" &&
+        slots.map((def) => {
+          const need = { resource: "stock", amount: def.cost } as const;
+          const locked = l.era < def.era,
+            full = l[def.key] >= labRules.cap;
+          return (
+            <div className="economy-card" key={def.key}>
+              <h4>
+                {def.name}{" "}
+                <small>
+                  保管 {l[def.key]}/{labRules.cap}
+                </small>
+              </h4>
+              <Requirements s={s} needs={[need]} go={route} />
+              {locked && <p>{eras[def.era]}で解放</p>}
+              {full && <p>保管上限です</p>}
+              <button
+                disabled={locked || full || !!missingAmount(s, need)}
+                onClick={() => act(def.key)}
+              >
+                {def.name}を加工（素材{def.cost}）
+              </button>
             </div>
-          )
-        );
-      })}
+          );
+        })}
+      {tab === "生産" && (
+        <div className="economy-card">
+          <label className="recipe-picker">
+            生産レシピ
+            <select
+              value={recipe}
+              onChange={(e) => select(e.target.value as Life)}
+            >
+              {products.map((product) => (
+                <option key={product} value={product}>
+                  {life[product].name}（{life[product].role}）
+                  {l.era < recipes[product].era ? "・未解放" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <h4>
+            {selected.site}・{life[recipe].name}
+          </h4>
+          <p>
+            {life[recipe].role}　生産時間 {selected.ticks / 10} 秒
+          </p>
+          <Requirements s={s} needs={recipeInputs(recipe)} go={route} />
+          {l.era < selected.era ? (
+            <p>{eras[selected.era]}で解放</p>
+          ) : l.product ? (
+            <p>設備使用中。完成した仲間が出撃すると次の生産を始められます。</p>
+          ) : null}
+          <button disabled={!!block} onClick={() => act(recipe)}>
+            {selected.site}・{life[recipe].name}（{life[recipe].role}）を生産
+          </button>
+        </div>
+      )}
     </details>
   );
 }

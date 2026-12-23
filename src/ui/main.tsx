@@ -13,7 +13,14 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { command, initial, rescue, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
-import { farm, gate, crops, housing, type Crop } from "../content/rules";
+import {
+  farm,
+  gate,
+  crops,
+  housing,
+  type Crop,
+  type Building,
+} from "../content/rules";
 import { MapScene } from "../rendering/map";
 import "./style.css";
 
@@ -152,6 +159,18 @@ function App() {
     null,
   );
   const [building, setBuilding] = useState(false);
+  const [buildRequest, setBuildRequest] = useState<{
+    serial: number;
+    kind?: Building;
+  }>({ serial: 0 });
+  function startBuilding(kind?: Building) {
+    open(null);
+    setMapCrop(null);
+    scene.selectBeds(null);
+    scene.focusMap(false);
+    setBuildRequest(({ serial }) => ({ serial: serial + 1, kind }));
+    setBuilding(true);
+  }
   const [mapCrop, setMapCrop] = useState<Crop | null>(null);
   function chooseMapCrop(crop: Crop) {
     setBuilding(false);
@@ -248,12 +267,8 @@ function App() {
             <button
               aria-pressed={building}
               onClick={() => {
-                if (!building) {
-                  setMapCrop(null);
-                  scene.selectBeds(null);
-                  scene.focusMap(false);
-                }
-                setBuilding(!building);
+                if (building) setBuilding(false);
+                else startBuilding();
               }}
             >
               建設
@@ -274,6 +289,8 @@ function App() {
       </article>
       {building && (
         <Construction
+          key={buildRequest.serial}
+          initialKind={buildRequest.kind}
           state={s}
           scene={scene}
           send={send}
@@ -426,7 +443,21 @@ function App() {
                   select={(wave) => send({ type: "away", wave })}
                 />
               ) : panel === "economy" ? (
-                <Economy s={s} send={send} />
+                <Economy
+                  s={s}
+                  send={send}
+                  place={startBuilding}
+                  go={(place) => {
+                    if (place === "reserve") startBuilding();
+                    else {
+                      open(null);
+                      setBuilding(false);
+                      setMapCrop(null);
+                      scene.selectBeds(null);
+                      scene.focusMap(true);
+                    }
+                  }}
+                />
               ) : panel === "staff" ? (
                 <Staff s={s} send={send} />
               ) : (
