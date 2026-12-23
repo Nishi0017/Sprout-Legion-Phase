@@ -1,3 +1,4 @@
+import { recoveryWave } from "../core/recovery";
 import { groundMaterials } from "../core/drops";
 import { command, nextBattle, tick, type State } from "../core/game";
 import { stepMs, economy, waveDelay, waves } from "../content/rules";
@@ -18,12 +19,17 @@ function losses(s: State) {
 export function resume(save: Save, now: number) {
   const s = save.state;
   const steps = elapsed(save.savedAt, now);
+  const recovery = recoveryWave(s);
+  const requested =
+    s.awayWave === -1
+      ? (recovery <= s.best ? recovery : 0) || s.lastCleared || s.best
+      : s.awayWave;
   const wave =
-    s.preparing || s.result === "lost"
-      ? 0
-      : s.awayWave === -1
-        ? s.lastCleared || s.best
-        : s.awayWave;
+    s.result === "lost" || s.preparing
+      ? requested === recovery
+        ? recovery
+        : 0
+      : requested;
   const money = Number(s.money),
     stock = materials(s),
     dead = losses(s);
@@ -35,8 +41,10 @@ export function resume(save: Save, now: number) {
     restart: s.restart,
     preparing: s.preparing,
   };
-  const switched = wave > 0 && wave !== s.wave && steps > 0;
+  const switched =
+    wave > 0 && s.result !== "lost" && wave !== s.wave && steps > 0;
   const repeat = s.repeat;
+  let startedFallback = false;
   if (wave && steps) s.repeat = true;
   const beforeId = s.nextId;
   if (switched) {
@@ -58,13 +66,24 @@ export function resume(save: Save, now: number) {
     ) {
       command(s, { type: "wave", wave });
     }
+    const lost = s.result === "lost";
     const idle =
       !wave ||
-      (s.result !== "fight" &&
-        (!s.restart ||
-          groundMaterials(s) + reserved + waves[wave - 1].count >
-            economy.buffer));
-    tick(s, idle);
+      (lost
+        ? recoveryWave(s) !== wave ||
+          groundMaterials(s) + reserved + waves[wave - 1].count > economy.buffer
+        : s.result !== "fight" &&
+          (!s.restart ||
+            groundMaterials(s) + reserved + waves[wave - 1].count >
+              economy.buffer));
+    tick(s, idle, undefined, wave);
+    if (
+      lost &&
+      !switched &&
+      (s.result === "fight" || s.result === "won") &&
+      s.recovery.mode === "fallback"
+    )
+      startedFallback = true;
   }
   if (switched) Object.assign(s, previous);
 
@@ -76,7 +95,7 @@ export function resume(save: Save, now: number) {
     s.result === "idle"
   )
     s.restart = 1;
-  s.repeat = repeat;
+  s.repeat = repeat || startedFallback;
   if (steps && wave && !switched && s.result === "won")
     s.restart = nextBattle(s) ? waveDelay : 0;
   save.savedAt = Math.max(save.savedAt, now);

@@ -1,3 +1,5 @@
+import { purchasesPaused, recoveryWave } from "../core/recovery";
+import { farmJobs } from "./Automation";
 import { Construction } from "./Construction";
 import { BattleReward } from "./BattleReward";
 import type { Victory } from "../core/battleEvents";
@@ -63,12 +65,23 @@ function hint() {
   if (s.clock < until) return message;
   if (
     s.result !== "fight" &&
-    full(s, s.result === "won" ? (nextBattle(s) ?? s.wave) : s.wave)
+    full(
+      s,
+      s.result === "won"
+        ? (nextBattle(s) ?? s.wave)
+        : recoveryWave(s) || s.wave,
+    )
   )
     return collectionFull(s)
       ? "倉庫満杯　経営 → 在庫で売却すると回収を再開します"
       : "戦場の素材枠不足　光る素材を回収するか、消滅を待ってください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1-1 に再挑戦";
+  const target = recoveryWave(s);
+  if (purchasesPaused(s)) return "出撃待ち。種・稚体の自動購入を停止中";
+  if (target)
+    return s.units.length < s.recovery.minimum
+      ? `敗北。Wave ${waveLabel(target)} へ補充待ち ${s.units.length}/${s.recovery.minimum} 体`
+      : `敗北。Wave ${waveLabel(target)} へ再出撃準備中`;
   const step = guidance(s);
   const guideText =
     tool === "auto" && step?.stage ? automaticHints[step.stage] : step?.text;
@@ -94,11 +107,7 @@ function hint() {
       : nextBattle(s)
         ? "勝利！ 次の Wave に自動進行します"
         : "最終 Wave 攻略！ 左右で再戦する Wave を選べます";
-  if (
-    (["plant", "water", "harvest"] as const).every((job) =>
-      s.workers.some((w) => w.job === job),
-    )
-  )
+  if (farmJobs.every((job) => s.workers.some((w) => w.job === job)))
     return s.repeat
       ? "自動栽培中　収穫した仲間は順に出撃します"
       : "自動栽培中　戦闘を繰り返すには自動周回を ON に";
@@ -165,6 +174,7 @@ const snapshot = () =>
     visibleReward(),
     s.result,
     s.preparing,
+    s.recovery,
     Math.ceil((s.restart * stepMs) / 1000),
     s.repeat,
     s.workers.map((w) => [w.id, w.job, w.target, !!w.work, w.blocked]),

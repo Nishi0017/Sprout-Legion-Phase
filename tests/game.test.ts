@@ -1163,3 +1163,127 @@ it("離席中の生産・討伐・収支を復帰時に保存し、同じ離席�
   expect(restored.state.stats).toEqual(after.stats);
   expect(restored.state.stats.recent.length).toBeLessThanOrEqual(60);
 });
+
+it("敗北後は指定数に達してから設定したWaveで再出撃する", () => {
+  for (const mode of ["fallback", "retry"] as const) {
+    const s = initial();
+    expect(command(s, { type: "recovery", mode, minimum: 0 })).toBeTruthy();
+    expect(command(s, { type: "recovery", mode, minimum: 13 })).toBeTruthy();
+    s.best = 1;
+    expect(command(s, { type: "recovery", mode, minimum: 2 })).toBe("");
+    expect(command(s, { type: "wave", wave: 2 })).toBe("");
+    finishBattle(s);
+    expect(s.result).toBe("lost");
+    grow(s);
+    expect(harvest(s)).toBe("");
+    run(s, 30);
+    expect(s.result).toBe("lost");
+    grow(s, 1);
+    expect(harvest(s, 1)).toBe("");
+    tick(s);
+    expect([s.result, s.wave, s.repeat, s.gateHP]).toEqual([
+      "fight",
+      mode === "fallback" ? 1 : 2,
+      mode === "fallback",
+      gate.hp,
+    ]);
+  }
+});
+
+it("素材枠が空くまで自動復帰を待ち、旧セーブの復帰設定は手動になる", () => {
+  const s = initial();
+  s.best = 1;
+  expect(command(s, { type: "recovery", mode: "fallback", minimum: 1 })).toBe(
+    "",
+  );
+  expect(command(s, { type: "wave", wave: 2 })).toBe("");
+  finishBattle(s);
+  grow(s);
+  expect(harvest(s)).toBe("");
+  for (let i = 0; i < economy.buffer; i++)
+    s.drops.push({
+      id: s.nextId++,
+      x: 10,
+      y: 4,
+      soul: null,
+      expires: s.clock + 3,
+    });
+  const saved = encode(s, 0);
+  const migrated = JSON.parse(saved);
+  delete migrated.state.recovery;
+  expect(decode(JSON.stringify(migrated)).state.recovery).toEqual({
+    mode: "manual",
+    minimum: 4,
+  });
+  const restored = decode(saved).state;
+  tick(restored);
+  expect(restored.result).toBe("lost");
+  run(restored, 2);
+  expect([restored.result, restored.wave]).toEqual(["fight", 1]);
+});
+
+it("離席中は許可された攻略済みWaveだけで復帰し、同じ期間を二重計上しない", () => {
+  const s = initial();
+  s.best = 1;
+  expect(command(s, { type: "wave", wave: 2 })).toBe("");
+  finishBattle(s);
+  grow(s);
+  expect(harvest(s)).toBe("");
+  expect(command(s, { type: "recovery", mode: "retry", minimum: 1 })).toBe("");
+  const retry = resume(decode(encode(s, 0)), 40000);
+  expect([retry.wave, retry.gold, retry.save.state.result]).toEqual([
+    0,
+    0,
+    "lost",
+  ]);
+  expect(command(s, { type: "recovery", mode: "fallback", minimum: 1 })).toBe(
+    "",
+  );
+  expect(command(s, { type: "away", wave: 0 })).toBe("");
+  expect(resume(decode(encode(s, 0)), 40000).save.state.result).toBe("lost");
+  expect(command(s, { type: "away", wave: 1 })).toBe("");
+  const fallback = resume(decode(encode(s, 0)), 40000);
+  expect([
+    fallback.wave,
+    fallback.save.state.best,
+    fallback.save.state.repeat,
+  ]).toEqual([1, 1, true]);
+  expect(fallback.gold).toBeGreaterThanOrEqual(15);
+  expect(fallback.save.state.stats.income.bounty).toBe(String(fallback.gold));
+  expect(fallback.save.state.stats.income.bonus).toBe("0");
+  const after = decode(encode(fallback.save.state, 40000));
+  expect(resume(after, 40000).gold).toBe(0);
+});
+
+it("自動購入停止中は予約済みの種代も徴収せず、育成・手作業・再開は可能", () => {
+  const s = staffed();
+  expect(command(s, { type: "plant", index: 0 })).toBe("");
+  expect(command(s, { type: "water", index: 0 })).toBe("");
+  tick(s);
+  expect(s.workers[0].target).not.toBeNull();
+  expect(command(s, { type: "selectWave", wave: 1 })).toBe("");
+  expect(command(s, { type: "recovery", mode: "pause", minimum: 4 })).toBe("");
+  const result = resume(decode(encode(s, 0)), 60000);
+  const after = result.save.state;
+  expect(result.gold).toBe(0);
+  expect(after.units).toHaveLength(1);
+  expect(after.workers[0].target).toBeNull();
+  expect(command(after, { type: "plant", index: 1 })).toBe("");
+  expect(command(after, { type: "wave", wave: 1 })).toBe("");
+  run(after, 60);
+  expect(Number(after.stats.expense.seed)).toBeGreaterThan(2);
+
+  const pond = villageGame("pond");
+  expect(command(pond, { type: "hire", job: "pond" })).toBe("");
+  expect(command(pond, { type: "selectWave", wave: 1 })).toBe("");
+  expect(command(pond, { type: "recovery", mode: "pause", minimum: 4 })).toBe(
+    "",
+  );
+  run(pond, 100);
+  expect(pond.stats.expense.seed).toBe("0");
+  expect(tendSite(pond)).toBe("");
+  pond.feed = 2;
+  run(pond, 300);
+  expect(pond.stats.produced.turtle).toBe(2);
+  expect(pond.stats.expense.seed).toBe("4");
+});

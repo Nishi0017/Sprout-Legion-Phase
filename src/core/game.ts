@@ -1,4 +1,10 @@
 import {
+  defaultRecovery,
+  recoveryModes,
+  recoveryWave,
+  type RecoveryPolicy,
+} from "./recovery";
+import {
   funds,
   recordKill,
   recordProduction,
@@ -56,6 +62,7 @@ type Action =
   | LabAction
   | VillageAction
   | { type: "away"; wave: number }
+  | ({ type: "recovery" } & RecoveryPolicy)
   | Management
   | { type: "hire"; job: Job }
   | { type: "fire"; id: number }
@@ -81,6 +88,7 @@ export type State = ReturnType<typeof village> &
   ReturnType<typeof estate> & {
     tutorial: Tutorial;
     awayWave: number;
+    recovery: RecoveryPolicy;
     lastCleared: number;
     money: string;
     stats: Statistics;
@@ -109,6 +117,7 @@ export function initial(): State {
     ...village(),
     tutorial: "intro",
     awayWave: -1,
+    recovery: { ...defaultRecovery },
     lastCleared: 0,
     money: String(farm.gold),
     stats: statistics(),
@@ -211,6 +220,15 @@ export function command(s: State, a: Action, farmOnly = false): string {
         begin(s, s.wave);
     }
     return error;
+  }
+  if (a.type === "recovery") {
+    if (!recoveryModes.includes(a.mode)) return "敗北時の設定が無効です";
+    if (!Number.isInteger(a.minimum) || a.minimum < 1 || a.minimum > active(s))
+      return "再出撃の必要数は軍団上限以内で選んでください";
+    if (a.mode === "fallback" && !s.best)
+      return "最初のWave攻略後に設定できます";
+    s.recovery = { mode: a.mode, minimum: a.minimum };
+    return "";
   }
   if (a.type === "away") {
     if (!Number.isInteger(a.wave) || a.wave < -1 || a.wave > s.best)
@@ -404,7 +422,12 @@ function nearest(from: Unit, targets: Unit[]) {
     .filter((t) => t.hp > 0)
     .sort((a, b) => Math.abs(a.x - from.x) - Math.abs(b.x - from.x))[0];
 }
-export function tick(s: State, farmOnly = false, show?: BattleListener) {
+export function tick(
+  s: State,
+  farmOnly = false,
+  show?: BattleListener,
+  awayWave?: number,
+) {
   s.clock++;
   if (s.drops.some((item) => item.expires <= s.clock))
     s.drops = s.drops.filter((item) => item.expires > s.clock);
@@ -419,12 +442,25 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
         ? command(
             s,
             { type: "tend", tile: s.sites[index - s.plots.length].tile },
-            farmOnly,
+            farmOnly || awayWave !== undefined,
           )
-        : command(s, { type, index }, farmOnly),
+        : command(s, { type, index }, farmOnly || awayWave !== undefined),
     );
   if (farmOnly) return;
-  if (s.restart > 0 && --s.restart === 0) {
+  if (s.result === "lost") {
+    if (s.restart > 0) s.restart--;
+    const wave = recoveryWave(s);
+    if (
+      wave &&
+      !s.restart &&
+      (awayWave === undefined || wave === awayWave) &&
+      s.units.length >= s.recovery.minimum &&
+      !full(s, wave)
+    ) {
+      begin(s, wave);
+      if (s.recovery.mode === "fallback") s.repeat = true;
+    }
+  } else if (s.restart > 0 && --s.restart === 0) {
     const wave =
       s.result === "won"
         ? nextBattle(s)
@@ -569,6 +605,7 @@ export function tick(s: State, farmOnly = false, show?: BattleListener) {
     if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "lost";
     s.preparing = true;
+    s.restart = recoveryWave(s) ? waveDelay : 0;
   } else if (!s.enemies.length) {
     if (s.tutorial !== "skip" && s.workers.length) s.tutorial = "done";
     else if (s.tutorial === "follow") s.tutorial = "manual";

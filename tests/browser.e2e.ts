@@ -1309,3 +1309,61 @@ for (const reducedMotion of [false, true]) {
     await page.close();
   });
 }
+
+test("スマホで復帰設定を保存し、仲間の補充後に前のWaveを自動周回", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 360, height: 740 },
+  });
+  const game = initial();
+  Object.assign(game, {
+    best: 1,
+    wave: 2,
+    gateHP: 0,
+    result: "lost",
+    preparing: true,
+  });
+  expect(command(game, { type: "hire", job: "plant" })).toBe("");
+  game.plots[0].stage = "ready";
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save"))
+        localStorage.setItem("sprout-legion.save", raw);
+    },
+    encode(game, Date.now()),
+  );
+  await page.goto("/");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const open = async () => {
+    await btn("雇用 1/3").tap();
+    await expect(
+      page.getByRole("heading", { name: "農場の自動化 1/3" }),
+    ).toBeVisible();
+    await page.getByText("敗北後の復帰設定", { exact: true }).tap();
+  };
+  const action = page.getByLabel("敗北時の行動");
+  await open();
+  await action.selectOption("pause");
+  await expect(page.getByText("購入停止中", { exact: true })).toBeVisible();
+  await page.reload();
+  await open();
+  await expect(action).toHaveValue("pause");
+  await action.selectOption("fallback");
+  await page.getByLabel("再出撃に必要な仲間").selectOption("1");
+  await btn("閉じる").tap();
+  await expect(page.getByRole("status")).toContainText("補充待ち 0/1 体");
+  await btn("農場").tap();
+  await btn("収穫").tap();
+  const box = (await page.locator("#world canvas").boundingBox())!;
+  const zoom = box.height / 256;
+  await page.touchscreen.tap(
+    box.x + box.width / 2 - 16 * zoom,
+    box.y + 112 * zoom,
+  );
+  await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
+  await expect(btn("自動周回 ON")).toBeVisible();
+  await expect(page.locator("footer")).toContainText("戦闘中");
+  await page.close();
+});

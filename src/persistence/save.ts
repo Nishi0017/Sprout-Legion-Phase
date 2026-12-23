@@ -1,3 +1,4 @@
+import { defaultRecovery, recoveryModes } from "../core/recovery";
 import {
   discover,
   expenseKinds,
@@ -193,6 +194,12 @@ const state = z.object({
   restart: int,
   preparing: z.boolean().default(false),
   awayWave: z.int().min(-1).default(-1),
+  recovery: z
+    .object({
+      mode: z.enum(recoveryModes),
+      minimum: int.positive(),
+    })
+    .default(defaultRecovery),
   lastCleared: int.default(0),
 });
 export type Save = { version: 3; savedAt: number; state: State };
@@ -296,6 +303,8 @@ export function decode(raw: string): Save {
     s.units.length > active(s) ||
     s.best + 1 < s.wave ||
     s.awayWave > s.best ||
+    s.recovery.minimum > active(s) ||
+    (s.recovery.mode === "fallback" && !s.best) ||
     s.lastCleared > s.best ||
     (s.result === "fight") !== !!s.enemies.length ||
     s.enemies.length > waves[s.wave - 1].count ||

@@ -1,3 +1,4 @@
+import { Automation } from "./Automation";
 import { guidance } from "../core/tutorial";
 import { beds, residents } from "../core/estate";
 import { useState } from "react";
@@ -32,10 +33,7 @@ export function Staff({ s, send }: Props) {
           次は「栽培設定」で作物を研究し、「経営」で農場を広げよう。
         </p>
       )}
-      <p>
-        各係を1人ずつ雇い、自動周回を ON
-        にすると、栽培から戦闘まで繰り返します。
-      </p>
+      <Automation s={s} send={send} />
       {([...Object.keys(jobs), ...s.studies] as Job[]).map((job) => (
         <div className="row" key={job}>
           <span>

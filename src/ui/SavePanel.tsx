@@ -130,7 +130,7 @@ export function SavePanel({
           </select>
         </label>
         <small>
-          最大24時間の50％を反映。初勝利前・敗北後・出撃準備中は農場のみ進みます。
+          最大24時間の50％を反映。敗北後は復帰設定と離席中のWaveが一致する場合に再出撃します。
         </small>
         <SoundButton />
       </div>

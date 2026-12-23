@@ -1,3 +1,4 @@
+import { purchasesPaused } from "./recovery";
 import { methods, special } from "../content/rules";
 import { shortage } from "./village";
 import { housing, jobs, roads, plots, farm, crops } from "../content/rules";
@@ -78,6 +79,16 @@ export function release(w: Worker) {
   w.route = [];
   w.blocked = "";
 }
+function pausesPurchase(s: State, w: Worker, index: number) {
+  if (!purchasesPaused(s)) return false;
+  if (w.job === "plant") return true;
+  const batch =
+    w.job === "pond" ? s.sites[index - s.plots.length]?.batch : undefined;
+  return !!batch && !batch.fry && !batch.remaining && !batch.ready.length;
+}
+
+const purchasePaused = "出撃待ちの自動購入停止";
+
 function reserve(s: State, w: Worker, free: boolean) {
   w.blocked = "";
   if (special(w.job)) {
@@ -93,6 +104,10 @@ function reserve(s: State, w: Worker, free: boolean) {
         s.workers.some((other) => other.target === target)
       )
         continue;
+      if (pausesPurchase(s, w, target)) {
+        w.blocked = purchasePaused;
+        continue;
+      }
       const error = shortage(s, b);
       if (error) {
         w.blocked = error;
@@ -109,6 +124,10 @@ function reserve(s: State, w: Worker, free: boolean) {
       w.cursor = i + 1;
       return;
     }
+    return;
+  }
+  if (w.job === "plant" && purchasesPaused(s)) {
+    w.blocked = purchasePaused;
     return;
   }
   for (let j = 0; j < s.plots.length; j++) {
@@ -164,6 +183,11 @@ export function work(
     }
     if (w.target === null) reserve(s, w, free);
     if (w.target === null) continue;
+    if (pausesPurchase(s, w, w.target)) {
+      release(w);
+      w.blocked = purchasePaused;
+      continue;
+    }
     if (
       (special(w.job)
         ? s.sites[w.target - s.plots.length]?.kind !== w.job

@@ -993,3 +993,40 @@ button:focus-visible {
 .gold-bonus {
   box-shadow: inset 0 0 0 1px #d5a857;
 }
+
+.farm-automation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.farm-automation li {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #1a3039;
+  font-size: 13px;
+}
+.farm-automation small {
+  font-size: 11px;
+}
+.farm-automation [data-staffed="true"] small {
+  color: #aeeccd;
+}
+.battle-recovery label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.battle-recovery select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #617c85;
+  border-radius: 6px;
+  background: #1c3540;
+  color: #fff2d6;
+  font: inherit;
+  padding: 6px;
+}
