@@ -1,3 +1,4 @@
+import { labRules, research as eraResearch } from "../src/content/life";
 import { it, expect } from "vitest";
 import { initial, tick, command, rescue, type State } from "../src/core/game";
 import { farm, slime, gate, waves } from "../src/content/rules";
@@ -751,8 +752,9 @@ it("v2から移行し、研究員の二重雇用を拒否、離席中の研究�
   expect(task(s, "hire")).toBeTruthy();
   expect(s.money).toBe("380");
   expect(task(s, "study")).toBeTruthy();
-  resume(save, 108000);
-  expect(s.lab.points).toBe(18);
+  const totalResearch = eraResearch.reduce((sum, cost) => sum + cost, 0);
+  resume(save, totalResearch * labRules.period * 200);
+  expect(s.lab.points).toBe(totalResearch);
   for (let i = 0; i < 3; i++) expect(task(s, "study")).toBe("");
   expect(s.lab.points).toBe(0);
   expect(task(s, "study")).toBeTruthy();
@@ -804,7 +806,7 @@ it("加工・培養・上位召喚の収支と自動売却の残量", () => {
     s.held.length,
     s.lab.parts,
     s.lab.fluid,
-  ]).toEqual([7, 0, 1, 0, 0]);
+  ]).toEqual([7, 1, 1, 0, 0]);
   s.stock = 25;
   const gold = Number(s.money);
   task(s, "auto");

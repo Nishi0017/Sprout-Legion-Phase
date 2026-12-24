@@ -1,3 +1,4 @@
+import { stepMs } from "../content/rules";
 import { useState } from "react";
 import {
   eras,
@@ -51,6 +52,15 @@ export function Lab({
   const block = recipeBlock(s, recipe);
   const departure = dispatchBlock(s);
   const hire = { resource: "gold", amount: labRules.hire } as const;
+  const nextResearch = research[l.era];
+  const untilResearch =
+    nextResearch && l.scientist && l.points < nextResearch
+      ? Math.ceil(
+          (((nextResearch - l.points) * labRules.period - l.progress) *
+            stepMs) /
+            1000,
+        )
+      : 0;
   return (
     <details className="life-lab" open={openByDefault || undefined}>
       <summary>生命研究所　{eras[l.era]}</summary>
@@ -84,7 +94,8 @@ export function Lab({
           <h4>{eras[l.era]}</h4>
           {l.scientist ? (
             <p>
-              研究員 1人　{l.points} pt（3秒ごとに＋1、上限 {labRules.cap}）
+              研究員 1人　{l.points} pt（{(labRules.period * stepMs) / 1000}
+              秒ごとに＋1、上限 {labRules.cap}）
             </p>
           ) : (
             <>
@@ -104,6 +115,9 @@ export function Lab({
                 s={s}
                 needs={[{ resource: "points", amount: research[l.era] }]}
               />
+              {untilResearch > 0 && (
+                <p>次の研究に必要なポイントまで約 {untilResearch} 秒</p>
+              )}
               <button
                 disabled={l.points < research[l.era]}
                 onClick={() => act("study")}
@@ -172,7 +186,10 @@ export function Lab({
           {l.era < selected.era ? (
             <p>{eras[selected.era]}で解放</p>
           ) : l.product ? (
-            <p>設備使用中。完成した仲間が出撃すると次の生産を始められます。</p>
+            <p>
+              生産枠を「{life[l.product].name}
+              」が使用中です。完成した仲間が出撃すると次の生産を始められます。
+            </p>
           ) : null}
           <button disabled={!!block} onClick={() => act(recipe)}>
             {selected.site}・{life[recipe].name}（{life[recipe].role}）を生産

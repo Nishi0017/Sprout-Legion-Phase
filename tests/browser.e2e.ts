@@ -1,6 +1,11 @@
+import { eras, labRules, research as eraResearch } from "../src/content/life";
+import { stepMs } from "../src/content/rules";
 import { test, expect } from "@playwright/test";
 import { command, initial } from "../src/core/game";
 import { encode } from "../src/persistence/save";
+const eraButton = (index: number) =>
+  `${eras[index + 1]}へ進む ${eraResearch[index]} pt`;
+
 for (const mobile of [false, true]) {
   test.describe(mobile ? "スマホ" : "PC", () => {
     test.use({
@@ -556,6 +561,7 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
 test("スマホで研究員を雇い、工房で加工・製造して再読込後に出撃", async ({
   browser,
 }) => {
+  test.setTimeout(90000);
   const page = await browser.newPage({
     hasTouch: true,
     viewport: { width: 360, height: 844 },
@@ -586,9 +592,11 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
   };
   await open();
   await tap("住み込み研究員を雇用 120 G");
-  for (const name of ["魔法農業へ進む 3 pt", "魔導産業へ進む 6 pt"]) {
+  await expect(page.getByText(/次の研究に必要なポイントまで約/)).toBeVisible();
+  for (const index of [0, 1]) {
+    const name = eraButton(index);
     await expect(page.getByRole("button", { name })).toBeEnabled({
-      timeout: 22000,
+      timeout: eraResearch[index] * labRules.period * stepMs + 7000,
     });
     await tap(name);
   }
@@ -1005,21 +1013,24 @@ test("農場の施設強化と時代研究で外観が更新される", async ({
   await page.goto("/");
   const canvas = page.locator("canvas");
   await canvas.waitFor();
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event("pagehide"));
-    const key = "sprout-legion.save",
-      data = JSON.parse(localStorage.getItem(key)!);
-    const s = data.state;
-    Object.assign(s, {
-      money: "500",
-      best: 3,
-      advanced: true,
-      unlocked: ["slime", "mash"],
-      tutorial: "skip",
-    });
-    Object.assign(s.lab, { scientist: true, points: 18 });
-    localStorage.setItem(key, JSON.stringify(data));
-  });
+  await page.evaluate(
+    (points) => {
+      window.dispatchEvent(new Event("pagehide"));
+      const key = "sprout-legion.save",
+        data = JSON.parse(localStorage.getItem(key)!);
+      const s = data.state;
+      Object.assign(s, {
+        money: "500",
+        best: 3,
+        advanced: true,
+        unlocked: ["slime", "mash"],
+        tutorial: "skip",
+      });
+      Object.assign(s.lab, { scientist: true, points });
+      localStorage.setItem(key, JSON.stringify(data));
+    },
+    eraResearch.reduce((sum, cost) => sum + cost, 0),
+  );
   await page.reload();
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
@@ -1054,15 +1065,15 @@ test("農場の施設強化と時代研究で外観が更新される", async ({
   await tap("経営");
   await tap("研究");
   await tap("生命研究所へ");
-  await tap("魔法農業へ進む 3 pt");
+  await tap(eraButton(0));
   await tap("閉じる");
   await expect.poll(roof).not.toBe(upgraded);
   const magic = await roof();
   await tap("経営");
   await tap("研究");
   await tap("生命研究所へ");
-  await tap("魔導産業へ進む 6 pt");
-  await tap("未来生命工学へ進む 9 pt");
+  await tap(eraButton(1));
+  await tap(eraButton(2));
   await tap("閉じる");
   await expect.poll(roof).not.toBe(magic);
   await page.screenshot({ path: testInfo.outputPath("future-farm.png") });
@@ -1422,6 +1433,7 @@ test("希少種の初発見を表示し、図鑑を確認するまでNEWが残�
     hasTouch: true,
     reducedMotion: "reduce",
   });
+  await page.clock.setFixedTime(Date.now());
   const game = initial();
   game.best = 3;
   game.money = "500";
@@ -1443,7 +1455,7 @@ test("希少種の初発見を表示し、図鑑を確認するまでNEWが残�
   );
   await page.goto("/");
   const milestone = page.locator(".milestone-notice");
-  await expect(milestone).toContainText("希少種を初発見");
+  await expect(milestone).toContainText("希少種を初発見", { timeout: 15000 });
   await expect(milestone).toContainText("紅蓮鯉");
   await expect(milestone).toHaveCSS("animation-name", "none");
   await page.screenshot({ path: test.info().outputPath("rare-discovery.png") });

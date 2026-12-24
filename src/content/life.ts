@@ -8,7 +8,7 @@ export const labRules = {
   weak: 2,
 };
 export const eras = ["生き物の里", "魔法農業", "魔導産業", "未来生命工学"];
-export const research = [3, 6, 9];
+export const research = [3, 9, 15];
 export const life = {
   fairy: {
     name: "花の精霊",
@@ -85,7 +85,7 @@ export const recipes: Record<
     era: 3,
     site: "培養槽",
     stock: 1,
-    souls: 2,
+    souls: 1,
     held: 1,
     parts: 0,
     fluid: 1,
