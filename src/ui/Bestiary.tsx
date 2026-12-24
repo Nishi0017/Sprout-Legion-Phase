@@ -14,6 +14,7 @@ import {
 } from "../content/rules";
 import type { State } from "../core/game";
 import { recipeInputs } from "../core/life";
+import { lifetimeTicks } from "../core/allies";
 import { Requirements } from "./Requirements";
 
 const species = Object.keys(fighters) as Species[];
@@ -24,12 +25,11 @@ const fields = {
   koi: ["pier", `釣具を使って釣る（出現率 ${villageRules.rare}%）`],
 } satisfies Record<string, [Method, string]>;
 
-function acquisition(s: State, kind: Species) {
+function acquisition(kind: Species) {
   if (Object.hasOwn(crops, kind)) {
     const crop = kind as Crop;
     const price = crops[crop].research;
     return {
-      unlocked: s.unlocked.includes(crop),
       source: "畑で栽培",
       condition: price ? `作物研究 ${price} Gで解放` : "最初から栽培可能",
       action: `種 ${crops[crop].price} G。水やりから ${(crops[crop].grow * stepMs) / 1000} 秒で収穫可能（畑Lv.1）。`,
@@ -38,7 +38,6 @@ function acquisition(s: State, kind: Species) {
   if (Object.hasOwn(fields, kind)) {
     const [method, action] = fields[kind as keyof typeof fields];
     return {
-      unlocked: s.advanced && s.studies.includes(method),
       source: methods[method].name,
       condition: `Wave ${waveLabel(villageRules.wave)}攻略・マッシュ研究で里へ昇格し、${methods[method].name}を研究 ${methods[method].research} G。建設 ${methods[method].cost} G。`,
       action,
@@ -46,7 +45,6 @@ function acquisition(s: State, kind: Species) {
   }
   const recipe = recipes[kind as Life];
   return {
-    unlocked: s.advanced && s.lab.era >= recipe.era,
     source: `生命研究所・${recipe.site}`,
     condition: `里の生命研究所で研究員を雇用し、「${eras[recipe.era]}」に到達。`,
     action: `生産時間 ${(recipe.ticks * stepMs) / 1000} 秒。`,
@@ -102,9 +100,24 @@ export function Bestiary({
         const discovered = s.stats.discovered.includes(kind);
         const unread = s.stats.unreadDiscoveries.includes(kind);
         if (foundOnly && !discovered) return null;
-        const fighter = fighters[kind];
-        const access = acquisition(s, kind);
         const art = portrait(kind);
+        if (!discovered)
+          return (
+            <article
+              className="economy-card catalog-card catalog-hidden"
+              key={kind}
+              aria-label="未発見"
+            >
+              {art && (
+                <span className="catalog-silhouette">
+                  <img src={art} alt="" />
+                </span>
+              )}
+              <span>未発見</span>
+            </article>
+          );
+        const fighter = fighters[kind];
+        const access = acquisition(kind);
         return (
           <article
             className="economy-card catalog-card"
@@ -117,13 +130,7 @@ export function Bestiary({
               }}
             >
               <summary>
-                {art && (
-                  <img
-                    className={discovered ? "" : "undiscovered"}
-                    src={art}
-                    alt=""
-                  />
-                )}
+                {art && <img src={art} alt="" />}
                 <span>
                   <b>{fighter.name}</b>
                   {unread && <span className="catalog-new">NEW</span>}
@@ -131,13 +138,7 @@ export function Bestiary({
                     {fighter.role} ・ {affinity[kind]}属性
                   </small>
                 </span>
-                <span className="catalog-state" data-found={discovered}>
-                  {discovered
-                    ? "発見済み"
-                    : access.unlocked
-                      ? "解放済み"
-                      : "未解放"}
-                </span>
+                <span className="catalog-state">発見済み</span>
               </summary>
               <p>
                 <b>{access.source}</b>　{access.condition}
@@ -152,7 +153,8 @@ export function Bestiary({
               )}
               {abilities[kind] && <p>{abilities[kind]}</p>}
               <p>
-                生産 {s.stats.produced[kind] ?? 0} 体 ・ 討伐{" "}
+                寿命 {(lifetimeTicks(s) * stepMs) / 1000} 秒 ・ 生産{" "}
+                {s.stats.produced[kind] ?? 0} 体 ・ 討伐{" "}
                 {s.stats.kills[kind] ?? 0} 体
               </p>
             </details>

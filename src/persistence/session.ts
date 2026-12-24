@@ -1,7 +1,7 @@
 import { displayGold, goldValue } from "../core/gold";
 import { fighters, waveLabel } from "../content/rules";
 import { initial, type State } from "../core/game";
-import { key, backup, encode, decode, type Save } from "./save";
+import { key, backup, encode, decode, saveVersion, type Save } from "./save";
 import { resume, elapsed } from "./away";
 type Report = ReturnType<typeof resume>;
 type Status =
@@ -44,7 +44,7 @@ export class Session {
   }
   snapshot(): Save {
     return {
-      version: 3,
+      version: saveVersion,
       state: this.game,
       savedAt: Math.max(Date.now(), this.savedAt),
     };
@@ -180,6 +180,10 @@ export class Session {
   }
   reset() {
     if (confirm("現在の記録を初期化して最初から始めますか？"))
-      this.replace({ version: 3, state: initial(), savedAt: Date.now() });
+      this.replace({
+        version: saveVersion,
+        state: initial(),
+        savedAt: Date.now(),
+      });
   }
 }

@@ -7,7 +7,7 @@ import {
   tick,
   type State,
 } from "../src/core/game";
-import { active, stockLimit } from "../src/core/estate";
+import { beds, stockLimit } from "../src/core/estate";
 import { farm, farmJobs, stepMs } from "../src/content/rules";
 import { labRules, research } from "../src/content/life";
 import { encode, decode } from "../src/persistence/save";
@@ -28,7 +28,6 @@ function metrics(s: State) {
     losses: s.fallen,
     stock: s.stock,
     active: s.units.length,
-    queue: s.queue.length,
   };
 }
 
@@ -39,11 +38,12 @@ function campaign(push = false) {
     milestones[name] ??= seconds(s.clock);
   };
   let blocked = 0;
-  let queueFull = 0;
+  let peakArmy = 0;
   let nextChallenge = 3000;
   for (let i = 0; i < 18000; i++) {
     if (i % 20 === 0) {
       if (s.best) {
+        if (!beds(s)) command(s, { type: "build", kind: "house", tile: 33 });
         for (const job of farmJobs)
           if (!s.workers.some((w) => w.job === job)) {
             if (!command(s, { type: "hire", job })) mark("firstHire");
@@ -64,10 +64,10 @@ function campaign(push = false) {
         s.best >= 3 &&
         s.clock >= nextChallenge &&
         s.result === "won" &&
-        s.best < 20
+        s.best < 40
       ) {
         if (s.power < 3) command(s, { type: "upgrade", key: "power" });
-        if (s.army < 1) command(s, { type: "upgrade", key: "army" });
+        if (!s.longevity) command(s, { type: "upgrade", key: "longevity" });
         if (
           s.units.length >= 8 &&
           !command(s, { type: "wave", wave: s.best + 1 })
@@ -140,11 +140,10 @@ function campaign(push = false) {
     tick(s);
     if (s.best) mark("firstWin");
     if (s.result !== "fight" && full(s, nextBattle(s) ?? s.wave)) blocked++;
-    if (s.queue.length === farm.queue) queueFull++;
+    peakArmy = Math.max(peakArmy, s.units.length);
     if (
       Number(s.money) < 0 ||
-      s.queue.length > farm.queue ||
-      s.units.length > active(s) ||
+      s.units.some((unit) => unit.expires! <= s.clock) ||
       s.stock + s.cart.load > stockLimit(s)
     )
       throw Error("経済・収容上限違反");
@@ -153,7 +152,7 @@ function campaign(push = false) {
     s,
     milestones,
     blockedSeconds: seconds(blocked),
-    queueFullSeconds: seconds(queueFull),
+    peakArmy,
   };
 }
 

@@ -44,6 +44,7 @@ const farmColors = { plant: 0xffd574, water: 0x91e9ff, harvest: 0xffe58a };
 const farmEffectMs = 420;
 const dragThreshold = 8;
 const dropRadius = 12;
+const renderedAllyLimit = 120;
 
 export class MapScene extends Phaser.Scene {
   private portraits = new Map<Species, string>();
@@ -151,6 +152,34 @@ export class MapScene extends Phaser.Scene {
     this.farmMotion.reset(this.state);
     this.artworkRevision = this.state.revision;
     this.artworkAge = age;
+  }
+
+  private buildingPreview(kind: Building) {
+    const original = buildingTexture(kind, this.artworkAge);
+    const key = original + "-preview";
+    if (this.textures.exists(key)) return key;
+    const source = this.textures.get(original).getSourceImage();
+    if (!(source instanceof HTMLCanvasElement)) return original;
+    const texture = this.textures.createCanvas(
+      key,
+      source.width,
+      source.height,
+    );
+    if (!texture) return original;
+    const ctx = texture.context;
+    ctx.drawImage(source, 0, 0);
+    const pixels = ctx.getImageData(0, 0, source.width, source.height);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const gray = Math.round(
+        0.21 * pixels.data[i] +
+          0.72 * pixels.data[i + 1] +
+          0.07 * pixels.data[i + 2],
+      );
+      pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = gray;
+    }
+    ctx.putImageData(pixels, 0, 0);
+    texture.refresh();
+    return key;
   }
 
   focusMap(battle: boolean, manual = true) {
@@ -520,14 +549,14 @@ export class MapScene extends Phaser.Scene {
         if (preview)
           image(
             "build-preview",
-            buildingTexture(preview.kind, this.artworkAge),
+            this.buildingPreview(preview.kind),
             ...(coordinates(tile).map(pixel) as [number, number]),
           )
             .setDepth(4)
             .setAlpha(0.52);
         outline(
           tile,
-          preview ? (preview.valid ? 0x85f7b3 : 0xff8378) : 0xffcb73,
+          preview ? (preview.valid ? 0xbfc5cb : 0xff8378) : 0xffcb73,
           3,
         );
       }
@@ -697,7 +726,7 @@ export class MapScene extends Phaser.Scene {
         pixel(from + ((to - from) * this.timer) / stepMs);
       const x = Math.round(
         lerp(before[0], u.x) +
-          (ally && u.x >= gate.x ? -Math.floor(i / 5) * 17 : 0),
+          (ally && u.x >= gate.x ? -(Math.floor(i / 5) % 5) * 17 : 0),
       );
       const y = Math.round(
         lerp(before[1], u.y) +
@@ -753,7 +782,9 @@ export class MapScene extends Phaser.Scene {
           ally ? 0x97ec65 : 0xff7669,
         );
     };
-    s.units.forEach((u, i) => draw(u, i, true));
+    const shown = Math.min(s.units.length, renderedAllyLimit);
+    for (let i = 0; i < shown; i++)
+      draw(s.units[Math.floor((i * s.units.length) / shown)], i, true);
     s.enemies.forEach((u, i) => draw(u, i, false));
     const drops = this.groundDrops.clear();
     for (const item of s.drops) {

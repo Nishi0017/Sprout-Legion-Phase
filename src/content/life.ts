@@ -13,7 +13,7 @@ export const life = {
   fairy: {
     name: "花の精霊",
     role: "回復",
-    hp: 17,
+    hp: 14,
     damage: 3,
     interval: 13,
     range: 4,
@@ -22,7 +22,7 @@ export const life = {
   forge: {
     name: "炉心ゴーレム",
     role: "支援",
-    hp: 52,
+    hp: 42,
     damage: 6,
     interval: 16,
     range: 1,
@@ -31,7 +31,7 @@ export const life = {
   mist: {
     name: "霧クラゲ",
     role: "弱体",
-    hp: 21,
+    hp: 17,
     damage: 6,
     interval: 11,
     range: 4,
@@ -40,7 +40,7 @@ export const life = {
   queen: {
     name: "星の大精霊",
     role: "回復",
-    hp: 34,
+    hp: 27,
     damage: 9,
     interval: 10,
     range: 5,

@@ -7,9 +7,10 @@ export const plots = [
   [3, 4],
   [4, 4],
 ];
-export const farm = { gold: 50, price: 1, grow: 50, active: 12, queue: 20 };
+export const farm = { gold: 50, price: 1, grow: 50 };
+export const allyLife = { baseTicks: 900, perLevel: 150 };
 export const gate = { x: 8, y: 4, hp: 12 };
-export const slime = { hp: 12, damage: 3, interval: 10, speed: 0.24, range: 1 };
+export const slime = { hp: 10, damage: 3, interval: 10, speed: 0.24, range: 1 };
 export const foe = {
   interval: 20,
   speed: 0.08,
@@ -38,7 +39,7 @@ export const crops = {
     grow: 120,
     price: 3,
     research: 60,
-    hp: 36,
+    hp: 29,
     damage: 2,
     interval: 15,
     speed: 0.21,
@@ -50,7 +51,7 @@ export const crops = {
     grow: 160,
     price: 5,
     research: 80,
-    hp: 8,
+    hp: 6,
     damage: 6,
     interval: 15,
     speed: 0.24,
@@ -66,6 +67,7 @@ export const jobs = {
 export const farmJobs = Object.keys(jobs) as (keyof typeof jobs)[];
 export const housing = {
   beds: 3,
+  firstCost: 30,
   door: 41,
   rate: { numerator: 6n, denominator: 5n },
   workTicks: 9,
@@ -126,7 +128,7 @@ export const villageRules = {
 export const creatures = {
   boar: {
     name: "岩イノシシ",
-    hp: 42,
+    hp: 34,
     damage: 7,
     interval: 14,
     range: 1,
@@ -135,7 +137,7 @@ export const creatures = {
   },
   turtle: {
     name: "泡ウミガメ",
-    hp: 48,
+    hp: 38,
     damage: 3,
     interval: 16,
     range: 1,
@@ -144,7 +146,7 @@ export const creatures = {
   },
   fin: {
     name: "飛び魚",
-    hp: 11,
+    hp: 9,
     damage: 5,
     interval: 10,
     range: 3,
@@ -153,7 +155,7 @@ export const creatures = {
   },
   koi: {
     name: "紅蓮鯉",
-    hp: 22,
+    hp: 18,
     damage: 12,
     interval: 12,
     range: 5,
@@ -189,7 +191,7 @@ export const economy = {
 export const upgrades = {
   haul: { name: "台車の積載量 +1", cost: 80 },
   power: { name: "攻撃力 +1", cost: 100 },
-  army: { name: "出撃上限 +4", cost: 150 },
+  longevity: { name: "寿命 +15秒", cost: 150 },
 };
 export const elements = [
   "無",
@@ -270,6 +272,15 @@ const storyWaves: Wave[] = waves.map((wave, i) => ({
 }));
 let cachedWave: { number: number; definition: Wave } | undefined;
 
+export function legacyEnemyHP(wave: number) {
+  if (wave <= lastStoryWave) return storyWaves[wave - 1].hp;
+  const base = storyWaves[chapterSize + ((wave - 1) % chapterSize)];
+  return (
+    base.hp +
+    Math.floor(Math.sqrt(wave - lastStoryWave) * (bossWave(wave) ? 48 : 20))
+  );
+}
+
 export function waveDefinition(wave: number): Wave {
   if (wave <= lastStoryWave) return storyWaves[wave - 1];
   if (cachedWave?.number === wave) return cachedWave.definition;
@@ -277,10 +288,22 @@ export function waveDefinition(wave: number): Wave {
   const chapterGrowth = BigInt(Math.floor((beyond - 1) / chapterSize) + 1);
   const factor = 1n + chapterGrowth ** 6n;
   const base = storyWaves[chapterSize + ((wave - 1) % chapterSize)];
+  const strength = 1 + (beyond - 1) / chapterSize;
+  const boss = bossWave(wave);
   const definition = {
     ...base,
-    hp: base.hp + Math.floor(Math.sqrt(beyond) * (bossWave(wave) ? 48 : 20)),
-    damage: base.damage + 2 * Math.floor(Math.log2(1 + beyond)),
+    hp: Math.min(
+      maxWave,
+      Math.round(
+        (boss ? 460 : 44) * (1 + 0.34 * strength + 0.22 * strength ** 2),
+      ),
+    ),
+    damage: Math.min(
+      maxWave,
+      Math.round(
+        (boss ? 23 : 10) * (1 + 0.14 * strength + 0.1 * strength ** 1.4),
+      ),
+    ),
     bounty: (BigInt(base.bounty) * factor).toString(),
     bonus: (BigInt(base.bonus) * factor).toString(),
   };

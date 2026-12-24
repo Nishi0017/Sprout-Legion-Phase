@@ -4,6 +4,7 @@ export const recoveryModes = ["manual", "fallback", "retry", "pause"] as const;
 export type RecoveryMode = (typeof recoveryModes)[number];
 export type RecoveryPolicy = { mode: RecoveryMode; minimum: number };
 export const defaultRecovery: RecoveryPolicy = { mode: "manual", minimum: 4 };
+export const recoveryMaximum = 100;
 
 export function recoveryWave(s: State) {
   if (s.result !== "lost") return 0;

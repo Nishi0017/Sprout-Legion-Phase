@@ -32,8 +32,7 @@ export function studyFrontier(s: State) {
   s.lab.points -= frontier.pointCost;
   s.frontierLevel++;
   // Apply the max-HP increase equally to the current HP so wounds remain.
-  for (const ally of [...s.units, ...s.queue, ...s.held])
-    ally.hp += frontier.hpPerLevel;
+  for (const ally of [...s.units, ...s.held]) ally.hp += frontier.hpPerLevel;
   for (const site of s.sites)
     if (site.batch?.parent) site.batch.parent.hp += frontier.hpPerLevel;
   return "";

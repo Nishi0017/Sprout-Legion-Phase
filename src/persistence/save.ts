@@ -1,7 +1,12 @@
-import { frontier } from "../core/frontier";
+import { frontier, maxAllyHP } from "../core/frontier";
+import { lifetimeTicks } from "../core/allies";
 import { goldValue, previousGoldTotal } from "../core/gold";
 import { farmJobs } from "../content/rules";
-import { defaultRecovery, recoveryModes } from "../core/recovery";
+import {
+  defaultRecovery,
+  recoveryMaximum,
+  recoveryModes,
+} from "../core/recovery";
 import {
   discover,
   expenseKinds,
@@ -29,14 +34,14 @@ import {
   crops,
   jobs,
   economy,
-  farm,
   maxWave,
+  legacyEnemyHP,
   lastStoryWave,
   waveDefinition,
   waveDelay,
   gate,
 } from "../content/rules";
-import { active, layout } from "../core/estate";
+import { layout } from "../core/estate";
 import { nextBattle, type State } from "../core/game";
 const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
@@ -50,6 +55,7 @@ const unit = z.object({
   id: int.positive(),
   crop: species,
   home: int.optional(),
+  expires: int.optional(),
   hp: int.positive(),
   x: z.number().min(0).max(24),
   y: z.number().min(0).max(24),
@@ -94,7 +100,8 @@ const state = z.object({
   lots: int.min(1).max(economy.maxLots),
   power: int.max(3),
   frontierLevel: int.max(frontier.maxLevel).default(0),
-  army: int.max(3),
+  army: int.max(3).optional(),
+  longevity: int.max(economy.maxLevel).optional(),
   revision: int,
   stock: int,
   collector: z.boolean().default(false),
@@ -193,7 +200,7 @@ const state = z.object({
   unlocked: z.array(crop),
   units: z.array(unit),
   held: z.array(unit),
-  queue: z.array(unit).max(farm.queue),
+  queue: z.array(unit).max(20).default([]),
   enemies: z.array(unit),
   nextId: int.positive(),
   wave: int.min(1).max(maxWave),
@@ -215,11 +222,16 @@ const state = z.object({
     .default(defaultRecovery),
   lastCleared: int.default(0),
 });
-export type Save = { version: 3; savedAt: number; state: State };
+export const saveVersion = 4;
+export type Save = {
+  version: typeof saveVersion;
+  savedAt: number;
+  state: State;
+};
 export const key = "sprout-legion.save",
   backup = key + ".previous";
 export function encode(s: State, savedAt: number) {
-  return JSON.stringify({ version: 3, savedAt, state: s });
+  return JSON.stringify({ version: saveVersion, savedAt, state: s });
 }
 export function decode(raw: string): Save {
   const data = z
@@ -229,30 +241,31 @@ export function decode(raw: string): Save {
         z.literal(1),
         z.literal(2),
         z.literal(3),
+        z.literal(saveVersion),
       ]),
       savedAt: int,
       state,
     })
     .parse(JSON.parse(raw));
-  const { loot, stats, ...saved } = data.state;
+  const { loot, stats, army, queue, longevity, ...saved } = data.state;
   const hasFullStaff = farmJobs.every((job) =>
     saved.workers.some((worker) => worker.job === job),
   );
   const s: State = {
     ...saved,
+    longevity: longevity ?? army ?? 0,
+    units: [...saved.units, ...queue],
     stats: {
       ...(stats ?? statistics(saved.clock)),
       automationReached: stats?.automationReached ?? hasFullStaff,
     },
   };
-  const ids = [
+  const allies = [
     ...s.sites.flatMap((b) => (b.batch?.parent ? [b.batch.parent] : [])),
-    ...s.workers,
     ...s.units,
-    ...s.queue,
     ...s.held,
-    ...s.enemies,
-  ].map((u) => u.id);
+  ];
+  const ids = [...allies, ...s.workers, ...s.enemies].map((u) => u.id);
   const tiles = s.sites.map((b) => b.tile);
   const plots = s.plots.map((p) => p.tile);
   const targets = s.workers.flatMap((w) =>
@@ -293,7 +306,6 @@ export function decode(raw: string): Save {
         return (
           !!p.fry ||
           (!!p.parent && p.parent.crop !== "mash") ||
-          (!p.parent && !!(p.remaining || p.ready.length)) ||
           p.ready.length > b.level ||
           p.ready.some((k) => k !== "boar")
         );
@@ -327,11 +339,15 @@ export function decode(raw: string): Save {
     tiles.some((n) => n >= 64 * s.lots || n === economy.exit) ||
     layout(structuredClone(s), true) ||
     !s.unlocked.includes("slime") ||
-    s.units.length > active(s) ||
     s.best + 1 < s.wave ||
     (s.frontierLevel > 0 && (s.best < lastStoryWave || s.lab.era < 3)) ||
     s.awayWave > s.best ||
-    s.recovery.minimum > active(s) ||
+    s.recovery.minimum > recoveryMaximum ||
+    allies.some(
+      ({ expires }) =>
+        expires !== undefined &&
+        (expires <= s.clock || expires > s.clock + lifetimeTicks(s)),
+    ) ||
     (s.recovery.mode === "fallback" && !s.best) ||
     s.lastCleared > s.best ||
     (s.result === "fight") !== !!s.enemies.length ||
@@ -363,6 +379,21 @@ export function decode(raw: string): Save {
     )
   )
     throw Error("無効な経路");
+  const deadline = s.clock + lifetimeTicks(s);
+  for (const ally of allies) {
+    ally.expires ??= deadline;
+    if (data.version < saveVersion)
+      ally.hp = Math.min(ally.hp, maxAllyHP(s, ally.crop));
+  }
+  if (data.version < saveVersion && s.wave > lastStoryWave) {
+    const previousHP = legacyEnemyHP(s.wave);
+    const currentHP = waveDefinition(s.wave).hp;
+    for (const enemy of s.enemies)
+      enemy.hp = Math.max(
+        1,
+        Math.round(currentHP * Math.min(1, enemy.hp / previousHP)),
+      );
+  }
   // The old final victory is a manual entry point to Chapter 3.
   if (
     s.result === "won" &&
@@ -382,8 +413,7 @@ export function decode(raw: string): Save {
     });
   }
   if (!stats) {
-    for (const ally of [...s.units, ...s.held, ...s.queue])
-      discover(s, ally.crop);
+    for (const ally of allies) discover(s, ally.crop);
     for (const { batch } of s.sites) {
       if (!batch) continue;
       if (batch.parent) discover(s, batch.parent.crop);
@@ -393,5 +423,5 @@ export function decode(raw: string): Save {
     for (const { soul } of s.drops) if (soul) discover(s, soul);
     if (s.lab.product && !s.lab.left) discover(s, s.lab.product);
   }
-  return { version: 3, savedAt: data.savedAt, state: s };
+  return { version: saveVersion, savedAt: data.savedAt, state: s };
 }

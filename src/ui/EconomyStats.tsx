@@ -11,7 +11,7 @@ import {
   type Species,
 } from "../content/rules";
 import { collectionFull } from "../core/drops";
-import { active, cartCapacity, point, stockLimit } from "../core/estate";
+import { cartCapacity, point, stockLimit } from "../core/estate";
 import type { State } from "../core/game";
 import {
   expenseKinds,
@@ -92,7 +92,7 @@ function Operations({ s }: { s: State }) {
         />
         <Row
           title="出撃中"
-          value={`${s.units.length}/${active(s)} 体 ・ 出撃待ち ${s.queue.length} 体`}
+          value={`${s.units.length} 体 ・ 取り置き ${s.held.length} 体`}
         />
         <Row title="倉庫" value={`${s.stock}/${stockLimit(s)} 個`} />
         <Row

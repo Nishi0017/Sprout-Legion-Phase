@@ -906,8 +906,20 @@ button:focus-visible {
   image-rendering: pixelated;
   flex: none;
 }
-.catalog-card .undiscovered {
-  filter: brightness(0.27) saturate(0);
+.records > .catalog-hidden {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: #c3cdd2;
+}
+.catalog-hidden img {
+  display: block;
+  filter: brightness(0);
+}
+.catalog-silhouette {
+  background-color: #a5b0b5;
+  border-radius: 4px;
 }
 .catalog-card small {
   display: block;
@@ -917,9 +929,6 @@ button:focus-visible {
   margin-left: auto;
   font-size: 12px;
   flex-shrink: 0;
-  color: #e1d4a6;
-}
-.catalog-state[data-found="true"] {
   color: #a3e9bd;
 }
 .catalog-metrics {

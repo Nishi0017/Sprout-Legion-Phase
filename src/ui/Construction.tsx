@@ -7,6 +7,7 @@ import {
   type Building,
 } from "../content/rules";
 import {
+  buildCost,
   holdLimit,
   placementError,
   price,
@@ -54,7 +55,7 @@ export function Construction({
     action?.type === "build"
       ? missingAmount(state, {
           resource: "gold",
-          amount: buildings[action.kind].cost,
+          amount: buildCost(state, action.kind),
         })
       : 0;
   const costHint =
@@ -72,6 +73,10 @@ export function Construction({
       source,
       preview: action && farmTile && kind ? { kind, valid: !error } : undefined,
       select: (target) => {
+        if (target === tile && action?.type === "build" && !error) {
+          place();
+          return;
+        }
         setFeedback("");
         select(target);
       },
@@ -82,7 +87,7 @@ export function Construction({
   function choose(next: Tool | null) {
     setFeedback("");
     setTool(next);
-    if (next && site) select(null);
+    select(null);
   }
 
   function place() {
@@ -121,7 +126,7 @@ export function Construction({
               aria-pressed={!!tool && "kind" in tool && tool.kind === building}
               onClick={() => choose({ kind: building })}
             >
-              {buildings[building].name} {buildings[building].cost} G
+              {buildings[building].name} {buildCost(state, building)} G
             </button>
           ))}
       </div>
@@ -135,7 +140,13 @@ export function Construction({
               ? (kind ? buildings[kind].name + "　" : "") +
                 (tile === null
                   ? "配置先をマップで選択"
-                  : [position, costHint || "配置できます"]
+                  : [
+                      position,
+                      costHint ||
+                        (source === null
+                          ? "同じマスをもう一度押して建設"
+                          : "配置できます"),
+                    ]
                       .filter(Boolean)
                       .join("　"))
               : site
@@ -149,9 +160,11 @@ export function Construction({
         <div className="construction-buttons">
           {tool ? (
             <>
-              <button disabled={!action || !!error} onClick={place}>
-                {source === null ? "ここに建設" : "ここに移動"}
-              </button>
+              {source !== null && (
+                <button disabled={!action || !!error} onClick={place}>
+                  ここに移動
+                </button>
+              )}
               <button onClick={() => choose(null)}>取消</button>
             </>
           ) : site ? (

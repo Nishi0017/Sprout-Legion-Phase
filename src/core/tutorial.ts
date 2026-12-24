@@ -1,6 +1,7 @@
 import { goldValue } from "./gold";
 import type { State } from "./game";
 import { gate, jobs } from "../content/rules";
+import { beds, buildCost } from "./estate";
 export const modes = ["intro", "follow", "manual", "skip", "done"] as const;
 export type Tutorial = (typeof modes)[number];
 type Guidance = {
@@ -12,7 +13,9 @@ type Guidance = {
 export function guidance(s: State): Guidance | null {
   if (s.tutorial === "skip" || s.tutorial === "done") return null;
   if (s.best && s.result !== "lost" && !s.preparing) {
-    if (goldValue(s.money) < jobs.plant.cost) {
+    const needHouse = !beds(s);
+    const cost = needHouse ? buildCost(s, "house") : jobs.plant.cost;
+    if (goldValue(s.money) < cost) {
       if (s.stock)
         return {
           target: "economy",
@@ -25,7 +28,12 @@ export function guidance(s: State): Guidance | null {
               target: "wave",
               text: "攻略済み Wave を選んで出撃し、雇用資金を集めよう",
             };
-    } else
+    } else if (needHouse)
+      return {
+        target: "build",
+        text: `「建設」で住宅を建てよう（${cost} G）。空きマスを押して確認し、もう一度押すと建設できます。`,
+      };
+    else
       return {
         target: "staff",
         text:

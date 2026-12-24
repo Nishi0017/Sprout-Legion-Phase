@@ -1,3 +1,4 @@
+import { lifetimeTicks, newAlly } from "../src/core/allies";
 import { labRules, research as eraResearch } from "../src/content/life";
 import { it, expect } from "vitest";
 import { initial, tick, command, rescue, type State } from "../src/core/game";
@@ -8,6 +9,7 @@ import {
   waves,
   fighters,
   maxWave,
+  legacyEnemyHP,
   waveDefinition,
 } from "../src/content/rules";
 function run(s: State, n: number) {
@@ -57,13 +59,13 @@ it("初攻略と討伐報酬の重複防止、周回とHP持越し", () => {
   command(s, { type: "wave", wave: 1 });
   expect(s.units[0].hp).toBe(hp);
   finishBattle(s);
-  expect([s.result, s.money]).toEqual(["lost", "84"]);
+  expect([s.result, s.money]).toEqual(["lost", "79"]);
   grow(s);
   harvest(s);
   expect(s.result).toBe("lost");
   command(s, { type: "wave", wave: 1 });
   finishBattle(s);
-  expect([s.result, s.money]).toEqual(["won", "98"]);
+  expect([s.result, s.money]).toEqual(["won", "93"]);
   expect(s.best).toBe(1);
 });
 it("敗北では最高記録・資金・畑を保持し攻略済みへ戻れる", () => {
@@ -97,23 +99,22 @@ it("資金が尽きたときの緊急種は同時に1つ、復帰可能", () => 
   finishBattle(s);
   expect([s.wave, s.money, s.best]).toEqual([1, "15", 2]);
 });
-it("満員なら畑を残し、死亡時に待機列の先頭が補充される", () => {
+it("旧上限を超えても全員が出撃し、寿命を迎えると魂や報酬を残さない", () => {
   const s = initial();
-  for (let i = 0; i < farm.active + farm.queue; i++) {
+  expect(command(s, { type: "selectWave", wave: 1 })).toBe("");
+  for (let i = 0; i < 60; i++) {
     s.plots[0].stage = "ready";
     expect(harvest(s)).toBe("");
   }
-  s.plots[0].stage = "ready";
-  expect(harvest(s)).toBeTruthy();
-  expect(s.plots[0].stage).toBe("ready");
-  expect(s.units).toHaveLength(12);
-  expect(s.queue).toHaveLength(20);
-  const id = s.queue[0].id;
-  s.units[0].x = s.enemies[0].x;
-  s.units[0].hp = 1;
-  tick(s);
-  expect(s.units.at(-1)?.id).toBe(id);
-  expect(s.queue).toHaveLength(19);
+  expect(s.units).toHaveLength(60);
+  const deadline = lifetimeTicks(s);
+  run(s, deadline - 1);
+  expect(s.units).toHaveLength(60);
+  const saved = decode(encode(s, 0));
+  expect(saved.state.units[0].expires).toBe(deadline);
+  const after = resume(saved, 200).save.state;
+  expect(after.units).toHaveLength(0);
+  expect([after.fallen, after.drops.length, after.money]).toEqual([0, 0, "50"]);
 });
 it("Waveの飛び級・戦闘中の切替禁止、全3戦勝利と自動周回", () => {
   const s = initial();
@@ -144,8 +145,13 @@ it("JSON復元後の進行が一致する", () => {
 
 import { hireCost, duration, path } from "../src/core/workers";
 import { crops, housing, obstacles } from "../src/content/rules";
+function withHouse(s = initial()) {
+  s.sites.unshift({ tile: 33, kind: "house", level: 1 });
+  s.blocked.unshift(33);
+  return s;
+}
 function staffed() {
-  const s = initial();
+  const s = withHouse();
   s.money = "150";
   for (const job of ["plant", "water", "harvest"] as const)
     expect(command(s, { type: "hire", job })).toBe("");
@@ -177,7 +183,7 @@ it("道路優先、到達不能時に予約しない、進路遮断で解放", (
   expect(s.money).toBe("20");
 });
 it("同職種は別の畑を予約し、手動種まきと収穫に二重処理なし", () => {
-  const s = initial();
+  const s = withHouse();
   s.money = "100";
   for (let i = 0; i < 2; i++) command(s, { type: "hire", job: "plant" });
   tick(s);
@@ -240,8 +246,8 @@ it("ソーンは後衛から攻撃し、接敵したマッシュが攻撃を受�
   expect(s.units[0].x).toBeLessThan(s.units[1].x);
   expect(s.units[0].cool).toBeGreaterThan(0);
   run(s, 45);
-  expect(s.units[0].hp).toBe(8);
-  expect(s.units[1].hp).toBeLessThan(36);
+  expect(s.units[0].hp).toBe(crops.thorn.hp);
+  expect(s.units[1].hp).toBeLessThan(crops.mash.hp);
 });
 it("30分の自動栽培・出撃・Wave周回", () => {
   const s = staffed();
@@ -257,33 +263,29 @@ it("30分の自動栽培・出撃・Wave周回", () => {
       spent += s.plots.filter(
         (p, i) => stages[i] === "empty" && p.stage === "seed",
       ).length;
-      if (Number(s.money) < 0 || s.units.length > 12 || s.queue.length > 20)
+      if (Number(s.money) < 0 || s.units.some((u) => u.expires! <= s.clock))
         throw Error("経済・容量違反");
     }
     costs += spent;
-    if (m % 10 === 0)
-      console.log(m, s.money, s.units.length, s.queue.length, costs, spent);
+    if (m % 10 === 0) console.log(m, s.money, s.units.length, costs, spent);
     expect(Number(s.money)).toBeGreaterThan(start);
   }
   expect(s.best).toBe(1);
   expect(costs).toBeGreaterThan(100);
 });
-it("係の作業中に出撃枠が埋まったら収穫を保留して再開", () => {
+it("収穫係も多数が出撃中のまま補充を続ける", () => {
   const s = staffed();
+  s.preparing = true;
   s.plots[0].stage = "ready";
   run(s, 11);
   expect(s.workers[2].work).toBeGreaterThan(0);
-  for (let i = 0; i < farm.active + farm.queue; i++) {
+  for (let i = 0; i < 40; i++) {
     s.plots[1].stage = "ready";
     expect(harvest(s, 1)).toBe("");
   }
   run(s, housing.workTicks);
-  expect(s.plots[0].stage).toBe("ready");
-  expect(s.queue.length).toBe(farm.queue);
-  s.queue.shift();
-  run(s, housing.workTicks + 1);
   expect(s.plots[0].stage).not.toBe("ready");
-  expect(s.queue.length).toBe(farm.queue);
+  expect(s.units.length).toBeGreaterThan(40);
 });
 it("緊急種は高価な指定を変更せずスライムを1体だけ生産する", () => {
   const s = staffed();
@@ -295,7 +297,7 @@ it("緊急種は高価な指定を変更せずスライムを1体だけ生産す
   expect(s.plots.every((p) => p.plan === "thorn")).toBe(true);
 });
 
-import { active, beds, stockLimit } from "../src/core/estate";
+import { beds, stockLimit } from "../src/core/estate";
 import { multiplier } from "../src/content/rules";
 it("畑の取り置きは出撃と排他で、満員時は収穫を保留", () => {
   const s = initial();
@@ -349,7 +351,7 @@ it("土地購入、道路と畑の強化、移動・撤去・雇用上限", () =
 import { placementError } from "../src/core/estate";
 
 it("配置予定は資金や建物を変更せず、実行と同じ条件で検証する", () => {
-  const s = initial();
+  const s = withHouse();
   const before = structuredClone(s);
   const road = { type: "build", kind: "road", tile: 0 } as const;
   const house = { type: "build", kind: "house", tile: 0 } as const;
@@ -391,7 +393,7 @@ function putDrop(s: State, x = 10, soul: "slime" | null = null) {
 const pick = (s: State, id: number) => command(s, { type: "collectDrop", id });
 
 it("倉庫満杯なら手動・台車の回収を停止し、売却で再開する", () => {
-  const s = initial();
+  const s = withHouse();
   const material = putDrop(s, 13);
   const soul = putDrop(s, 14, "slime");
   run(s, 2);
@@ -465,14 +467,14 @@ it("旧セーブの戦場素材を回収可能なドロップに移行する", (
   expect(decode(encode(copy, 0)).state.drops).toEqual(copy.drops);
 });
 
-it("属性、研究上限、軍団拡張と2編成でのWave10攻略", () => {
+it("属性、研究上限、寿命研究と2編成でのWave10攻略", () => {
   expect(multiplier("草", "火")).toBe(0.75);
   expect(multiplier("草", "水")).toBe(1.5);
   for (const crop of ["slime", "thorn"] as const) {
     const s = initial();
     s.money = "5000";
-    command(s, { type: "upgrade", key: "army" });
-    expect(active(s)).toBe(16);
+    command(s, { type: "upgrade", key: "longevity" });
+    expect(lifetimeTicks(s)).toBe(1050);
     for (let i = 0; i < 3; i++) command(s, { type: "upgrade", key: "power" });
     expect(command(s, { type: "upgrade", key: "power" })).toBeTruthy();
     if (crop === "thorn") command(s, { type: "research", crop });
@@ -496,7 +498,7 @@ it("属性、研究上限、軍団拡張と2編成でのWave10攻略", () => {
   }
 });
 
-import { encode, decode } from "../src/persistence/save";
+import { encode, decode, saveVersion } from "../src/persistence/save";
 import { resume, elapsed } from "../src/persistence/away";
 it("保存復元、旧版移行、破損や重複IDを拒否", () => {
   const s = staffed();
@@ -507,10 +509,12 @@ it("保存復元、旧版移行、破損や重複IDを拒否", () => {
   run(copy.state, 150);
   run(s, 150);
   expect(copy.state).toEqual(s);
-  expect(decode(raw.replace('"version":3', '"version":0')).version).toBe(3);
+  expect(decode(raw.replace('"version":4', '"version":0')).version).toBe(
+    saveVersion,
+  );
   for (const invalid of [
     "broken",
-    raw.replace('"version":3', '"version":4'),
+    raw.replace('"version":4', '"version":5'),
     raw.replace('"stock":0', '"stock":-1'),
   ])
     expect(() => decode(invalid)).toThrow();
@@ -535,7 +539,7 @@ it("未攻略時の農場のみ進行、手動の種に水をやらない", () =
   expect(result.save.state.plots[0].stage).toBe("seed");
   expect(result.save.state.enemies).toEqual(s.enemies);
   expect(result.save.state.best).toBe(0);
-  const farm = resume(decode(encode(staffed(), 0)), 300000).save.state;
+  const farm = resume(decode(encode(staffed(), 0)), 120000).save.state;
   expect(farm.best).toBe(0);
   expect(farm.enemies).toHaveLength(0);
   expect(farm.units.length).toBeGreaterThan(0);
@@ -546,6 +550,7 @@ it("未攻略戦を一時停止し、既攻略の報酬・損失を一度だけ�
   harvest(s);
   finishBattle(s);
   for (const item of [...s.drops]) pick(s, item.id);
+  withHouse(s);
   s.collector = true;
   expect(command(s, { type: "away", wave: 2 })).toBeTruthy();
   command(s, { type: "wave", wave: 2 });
@@ -568,7 +573,7 @@ it("満杯まで農作業・戦闘を同時進行し、長期離席後も復元�
   expect(restored.stock).toBe(30);
   expect(result.gold).toBeGreaterThan(0);
   expect(restored.best).toBe(1);
-  expect(restored.queue.length).toBeLessThanOrEqual(20);
+  expect(restored.units.every((u) => u.expires! > restored.clock)).toBe(true);
 }, 30000);
 
 it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開まで到達", () => {
@@ -581,6 +586,7 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
   command(s, { type: "repeat" });
   for (let i = 0; i < 4; i++) harvest(s, i);
   run(s, 400);
+  expect(command(s, { type: "build", kind: "house", tile: 33 })).toBe("");
   for (const job of ["plant", "water", "harvest"] as const)
     expect(command(s, { type: "hire", job })).toBe("");
   for (let i = 0; i < 12; i++) {
@@ -588,7 +594,7 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
     command(s, { type: "sell" });
   }
   expect(command(s, { type: "land" })).toBe("");
-  for (const key of ["army", "power", "power", "power"] as const)
+  for (const key of ["longevity", "power", "power", "power"] as const)
     expect(command(s, { type: "upgrade", key })).toBe("");
   if (s.result === "fight") finishBattle(s);
   command(s, { type: "repeat" });
@@ -611,7 +617,7 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
 
 import { specialists, type Method } from "../src/content/rules";
 function villageGame(method: Method) {
-  const s = initial();
+  const s = withHouse();
   s.money = "1500";
   s.best = 3;
   command(s, { type: "research", crop: "mash" });
@@ -726,7 +732,7 @@ it("Phase 4の形式から畑・資金・取り置きを維持して移行", () 
     state: { ...old, souls: { slime: 2, mash: 1, thorn: 0 } },
   });
   const loaded = decode(raw);
-  expect(loaded.version).toBe(3);
+  expect(loaded.version).toBe(saveVersion);
   expect(loaded.state.held).toEqual(s.held);
   expect(loaded.state.money).toBe("49");
   expect(loaded.state.souls.boar).toBe(0);
@@ -829,7 +835,7 @@ it("精霊は最大HPまで回復、支援と弱体は重複しない", () => {
   harvest(s);
   const u = s.units[0];
   u.x = gate.x;
-  u.hp = 10;
+  u.hp = slime.hp - 2;
   const e = s.enemies[0];
   e.x = gate.x;
   e.hp = 100;
@@ -844,35 +850,25 @@ it("精霊は最大HPまで回復、支援と弱体は重複しない", () => {
   s.wave = 3;
   tick(s);
   expect(e.hp).toBe(95);
-  expect(u.hp).toBe(11);
+  expect(u.hp).toBe(slime.hp - 1);
 });
 
-it("製造完了時に待機列が満員なら保持し、空きができた時だけ出撃", () => {
+it("製造品は軍団が多くても出撃でき、受け取りから寿命を数える", () => {
   const s = labGame();
   Object.assign(s.lab, { scientist: true, era: 2 });
   expect(task(s, "parts")).toBe("");
   expect(task(s, "parts")).toBe("");
   expect(task(s, "forge")).toBe("");
-  expect(s.stock).toBe(14);
   const after = resume(decode(encode(s, 0)), 16000).save.state;
   expect(after.lab.left).toBe(0);
-  const ally = () => ({
-    crop: "slime" as const,
-    id: after.nextId++,
-    x: 3,
-    y: 3,
-    hp: 12,
-    cool: 0,
-    hit: 0,
-  });
-  after.units = Array.from({ length: farm.active }, ally);
-  after.queue = Array.from({ length: farm.queue }, ally);
-  expect(task(after, "collect")).toBeTruthy();
-  expect(after.lab.product).toBe("forge");
-  after.queue.pop();
+  after.units = Array.from({ length: 50 }, () => newAlly(after, "slime", 3, 3));
   expect(task(after, "collect")).toBe("");
-  expect(after.queue.at(-1)?.crop).toBe("forge");
-  expect(after.queue.length).toBe(farm.queue);
+  expect(after.units.at(-1)).toMatchObject({
+    crop: "forge",
+    expires: after.clock + lifetimeTicks(after),
+  });
+  expect(after.units).toHaveLength(51);
+  expect(task(after, "collect")).toBeTruthy();
   expect(after.stock).toBe(14);
 });
 
@@ -880,10 +876,12 @@ import { guidance } from "../src/core/tutorial";
 it("旧v3はガイドなしで復元し、ガイド中も機能を制限しない", () => {
   const s = initial();
   const old = JSON.parse(encode(s, 0));
+  old.version = 3;
   delete old.state.tutorial;
   expect(guidance(decode(JSON.stringify(old)).state)).toBeNull();
   expect(guidance(s)?.target).toBe("plant");
-  expect(command(s, { type: "hire", job: "water" })).toBe("");
+  expect(command(s, { type: "hire", job: "water" })).toContain("住宅");
+  expect(command(s, { type: "build", kind: "house", tile: 33 })).toBe("");
   expect(command(s, { type: "skipGuide" })).toBe("");
   expect(guidance(decode(encode(s, 0)).state)).toBeNull();
 });
@@ -899,9 +897,11 @@ it("初出撃の進行と追跡解除を保存し、報酬も雇用費も従来�
   expect(s.tutorial).toBe("manual");
   run(s, 240);
   expect(s.money).toBe("74");
+  expect(guidance(s)?.target).toBe("build");
+  expect(command(s, { type: "build", kind: "house", tile: 33 })).toBe("");
   expect(guidance(s)?.target).toBe("staff");
   expect(command(s, { type: "hire", job: "plant" })).toBe("");
-  expect(s.money).toBe("34");
+  expect(s.money).toBe("4");
   expect(guidance(s)).toBeNull();
 });
 
@@ -958,7 +958,7 @@ it("旧セーブの勝利画面から報酬を重複せず次のWaveへ進む", 
 });
 
 it("回収係の積載は最初1個で、研究が次の運搬にも反映される", () => {
-  const s = initial();
+  const s = withHouse();
   s.money = "200";
   expect(command(s, { type: "hireCollector" })).toBe("");
   expect(command(s, { type: "hireCollector" })).toBeTruthy();
@@ -998,14 +998,14 @@ it("戦闘演出の有無で状態が一致し、初攻略と周回の報酬内�
   });
 
   expect(command(shown, { type: "wave", wave: 1 })).toBe("");
-  shown.units[0].hp = 12;
+  shown.units[0].hp = slime.hp;
   const healer = {
     ...shown.units[0],
     id: shown.nextId++,
     crop: "fairy" as const,
     cool: 0,
   };
-  shown.units[0].hp = 11;
+  shown.units[0].hp = slime.hp - 1;
   shown.units.push(healer);
   const start = events.length;
   for (let step = 0; step < 400 && shown.result === "fight"; step++)
@@ -1106,7 +1106,7 @@ it("統計は初勝利の収支・収穫・討伐を記録し、直近60秒の�
 });
 
 it("建設プレビューと拒否された操作は統計を変更せず、取引成立時だけ分類する", () => {
-  const s = initial();
+  const s = withHouse();
   s.money = "1500";
   expect(placementError(s, { type: "build", tile: 18, kind: "bed" })).toBe("");
   expect(s.stats.expense.construction).toBe("0");
@@ -1178,7 +1178,7 @@ it("敗北後は指定数に達してから設定したWaveで再出撃する", 
   for (const mode of ["fallback", "retry"] as const) {
     const s = initial();
     expect(command(s, { type: "recovery", mode, minimum: 0 })).toBeTruthy();
-    expect(command(s, { type: "recovery", mode, minimum: 13 })).toBeTruthy();
+    expect(command(s, { type: "recovery", mode, minimum: 101 })).toBeTruthy();
     s.best = 1;
     expect(command(s, { type: "recovery", mode, minimum: 2 })).toBe("");
     expect(command(s, { type: "wave", wave: 2 })).toBe("");
@@ -1314,7 +1314,7 @@ it("初発見のNEWは図鑑を確認するまで保存され、同じ種類の�
 });
 
 it("農場3職種の達成は一度だけ記録し、旧セーブの配置も移行する", () => {
-  const s = initial();
+  const s = withHouse();
   s.money = "300";
   for (const job of ["plant", "water"] as const)
     expect(command(s, { type: "hire", job })).toBe("");
@@ -1355,7 +1355,7 @@ it("旧セーブの第2章勝利から第3章へ進み、初攻略と次Waveを�
   s.best = 20;
   s.wave = 20;
   s.money = "10000";
-  s.army = 2;
+  s.longevity = 2;
   s.power = 3;
   s.result = "won";
   const legacy = JSON.parse(encode(s, 0));
@@ -1444,4 +1444,102 @@ it("継続軍団研究は条件と費用を検証し、既存と新規の仲間�
   expect(harvest(s, 1)).toBe("");
   expect(s.units[1].hp).toBe(slime.hp + 4);
   expect(decode(encode(s, 0)).state.frontierLevel).toBe(2);
+});
+
+it("v3の住宅と待機部隊を引き継ぎ、購入した上限研究を寿命に移す", () => {
+  const s = withHouse();
+  s.best = 20;
+  expect(command(s, { type: "wave", wave: 21 })).toBe("");
+  s.enemies[0].hp = legacyEnemyHP(21) / 2;
+  const veteran = newAlly(s, "slime", 4, 4);
+  s.nextId = veteran.id + 1;
+  const old = JSON.parse(encode(s, 0));
+  old.version = 3;
+  old.state.army = 2;
+  delete old.state.longevity;
+  old.state.queue = [{ ...veteran, expires: undefined, hp: 12 }];
+  const migrated = decode(JSON.stringify(old)).state;
+  expect(beds(migrated)).toBe(3);
+  expect(migrated.longevity).toBe(2);
+  expect(migrated.units[0]).toMatchObject({
+    id: veteran.id,
+    expires: 1200,
+    hp: slime.hp,
+  });
+  expect(migrated.enemies[0].hp).toBe(Math.round(waveDefinition(21).hp / 2));
+  expect(decode(encode(migrated, 0)).state).toEqual(migrated);
+});
+
+it("取り置きと牧場の親も寿命で消え、給餌済みの育成は完了する", () => {
+  const s = villageGame("ranch");
+  const ranch = s.sites.find((b) => b.kind === "ranch")!;
+  const [x, y] = [s.plots[0].tile % 8, Math.floor(s.plots[0].tile / 8)];
+  s.held.push({
+    ...newAlly(s, "mash", x, y),
+    home: s.plots[0].tile,
+    expires: 1,
+  });
+  expect(tendSite(s)).toBe("");
+  s.feed = 1;
+  expect(tendSite(s)).toBe("");
+  s.held.push({
+    ...newAlly(s, "slime", x, y),
+    home: s.plots[0].tile,
+    expires: 1,
+  });
+  tick(s, true);
+  expect(ranch.batch?.parent).toBeUndefined();
+  expect(s.held).toHaveLength(0);
+  const reopened = decode(encode(s, 0)).state;
+  run(reopened, 120);
+  expect(tendSite(reopened)).toBe("");
+  expect(reopened.units.at(-1)?.crop).toBe("boar");
+  expect(tendSite(reopened)).toContain("親");
+});
+
+it("後半はソーンを貯めるだけより、継続補充と生産速度が有利になる", () => {
+  const play = (wave: number, level: number, replenish: boolean) => {
+    const s = initial();
+    s.money = "5000";
+    s.power = 3;
+    s.best = wave - 1;
+    s.unlocked.push("thorn");
+    for (const site of s.sites) if (site.kind === "bed") site.level = level;
+    for (const p of s.plots) p.plan = "thorn";
+    expect(command(s, { type: "selectWave", wave })).toBe("");
+    const farm = () => {
+      for (const [index, plot] of s.plots.entries()) {
+        const type = (
+          {
+            empty: "plant",
+            seed: "water",
+            wet: null,
+            ready: "harvest",
+          } as const
+        )[plot.stage];
+        if (type) expect(command(s, { type, index })).toBe("");
+      }
+    };
+    for (let i = 0; i < 1800; i++) {
+      if (i % 10 === 0) farm();
+      tick(s);
+    }
+    const ready = s.units.length;
+    const produced = s.stats.produced.thorn!;
+    expect(ready).toBeLessThan(produced);
+    expect(command(s, { type: "wave", wave })).toBe("");
+    for (let i = 0; i < 1800 && s.result === "fight"; i++) {
+      if (replenish && i % 10 === 0) farm();
+      tick(s);
+    }
+    return [s.result, ready, s.stats.produced.thorn! - produced];
+  };
+  expect(play(70, 1, false)).toEqual(["lost", 20, 0]);
+  expect(play(70, 1, true)).toEqual(["won", 20, 8]);
+  expect(play(80, 1, true)[0]).toBe("lost");
+  expect(play(80, 3, true)[0]).toBe("won");
+  const boss = waveDefinition(100);
+  expect(boss.hp).toBeGreaterThan(waveDefinition(50).hp * 3);
+  expect(boss.damage).toBeGreaterThan(waveDefinition(50).damage);
+  expect(Number.isSafeInteger(waveDefinition(maxWave).hp)).toBe(true);
 });

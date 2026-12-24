@@ -1,5 +1,6 @@
 import { frontier, frontierBlock, frontierCost } from "../core/frontier";
 import { displayGold } from "../core/gold";
+import { lifetimeTicks } from "../core/allies";
 import { Bestiary } from "./Bestiary";
 import { EconomyStats } from "./EconomyStats";
 import { labRules, processing } from "../content/life";
@@ -22,6 +23,7 @@ import {
   affinity,
   fighters,
   lastStoryWave,
+  stepMs,
   waveLabel,
   type Method,
   type Species,
@@ -142,7 +144,7 @@ export function Economy({
       {tab === "研究" && (
         <>
           <h3>全体強化</h3>
-          {(["power", "army", "haul"] as const).map((key) => {
+          {(["power", "longevity", "haul"] as const).map((key) => {
             const max = s[key] >= economy.maxLevel;
             const need = {
               resource: "gold",
@@ -157,6 +159,12 @@ export function Economy({
                   </small>
                 </h4>
                 {key === "haul" && <p>現在の積載量　{cartCapacity(s)}個</p>}
+                {key === "longevity" && (
+                  <p>
+                    新しく迎える仲間の寿命　{(lifetimeTicks(s) * stepMs) / 1000}{" "}
+                    秒
+                  </p>
+                )}
                 {!max && <Requirements s={s} needs={[need]} sources={false} />}
                 <button
                   disabled={max || !!missingAmount(s, need)}

@@ -1,6 +1,6 @@
 import { Automation } from "./Automation";
 import { guidance } from "../core/tutorial";
-import { beds, residents } from "../core/estate";
+import { beds, buildCost, residents } from "../core/estate";
 import { useState } from "react";
 import {
   methods,
@@ -17,12 +17,24 @@ import type { State, Job, command } from "../core/game";
 
 const title = (job: Job) => (special(job) ? methods[job].job : jobs[job].name);
 type Props = { s: State; send: (a: Parameters<typeof command>[1]) => void };
-export function Staff({ s, send }: Props) {
+export function Staff({
+  s,
+  send,
+  buildHouse,
+}: Props & { buildHouse: () => void }) {
   return (
     <>
       <h2>
         住宅　{residents(s)} / {beds(s)} 人
       </h2>
+      {!beds(s) && (
+        <div className="row">
+          <span>雇用には住宅が必要です</span>
+          <button onClick={buildHouse}>
+            住宅を建てる {buildCost(s, "house")} G
+          </button>
+        </div>
+      )}
       {guidance(s)?.target === "staff" && (
         <p className="lesson">
           種まき係に畑を任せよう。水やりと収穫は引き続き自分でできます。
@@ -70,7 +82,7 @@ export function Staff({ s, send }: Props) {
             : `回収係を雇用 ${economy.collectorCost} G`}
         </button>
       </div>
-      {residents(s) >= beds(s) && <p>住宅が満員です</p>}
+      {!!beds(s) && residents(s) >= beds(s) && <p>住宅が満員です</p>}
       {s.workers.length > 0 && (
         <h3>
           勤務中 <small>解雇時の返金なし</small>

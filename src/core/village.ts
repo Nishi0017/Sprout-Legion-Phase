@@ -1,4 +1,4 @@
-import { maxAllyHP } from "./frontier";
+import { newAlly } from "./allies";
 import { goldValue } from "./gold";
 import {
   methods,
@@ -6,10 +6,9 @@ import {
   villageRules as rules,
   type Method,
   creatures,
-  farm,
 } from "../content/rules";
 import { funds, recordProduction } from "./statistics";
-import { holdLimit, active, dispatch, point, type Structure } from "./estate";
+import { holdLimit, point, type Structure } from "./estate";
 import { missingAmount, type Requirement } from "./requirements";
 import type { State, Unit } from "./game";
 export type Batch = {
@@ -56,10 +55,7 @@ export function facilityInputs(b: Structure): Requirement[] {
 
 export function shortage(s: State, b: Structure) {
   const p = b.batch!;
-  if (p.ready.length)
-    return s.units.length >= active(s) && s.queue.length >= farm.queue
-      ? "出撃待ち満員"
-      : "";
+  if (p.ready.length) return "";
   if (p.remaining) return "育成・釣り中";
   const missing = facilityInputs(b).find((need) => missingAmount(s, need));
   switch (missing?.resource) {
@@ -94,15 +90,7 @@ export function produce(s: State, b: Structure) {
   if (p.ready.length) {
     const kind = p.ready.shift()!;
     const [x, y] = point(b.tile);
-    dispatch(s, {
-      id: s.nextId++,
-      crop: kind,
-      x,
-      y,
-      hp: maxAllyHP(s, kind),
-      cool: 0,
-      hit: 0,
-    });
+    s.units.push(newAlly(s, kind, x, y));
   } else if (b.kind === "ranch" && !p.parent) {
     const index = s.held.findIndex((u) => u.crop === "mash");
     p.parent = s.held.splice(index, 1)[0];

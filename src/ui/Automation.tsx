@@ -1,8 +1,8 @@
 import { farmJobs, jobs, waveLabel } from "../content/rules";
-import { active } from "../core/estate";
 import type { State, command } from "../core/game";
 import {
   purchasesPaused,
+  recoveryMaximum,
   recoveryModes,
   recoveryWave,
   type RecoveryMode,
@@ -84,7 +84,7 @@ export function Automation({
                 })
               }
             >
-              {Array.from({ length: active(s) }, (_, i) => (
+              {Array.from({ length: recoveryMaximum }, (_, i) => (
                 <option key={i + 1} value={i + 1}>
                   {i + 1} 体
                 </option>

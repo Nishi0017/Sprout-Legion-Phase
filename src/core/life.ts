@@ -1,4 +1,4 @@
-import { maxAllyHP } from "./frontier";
+import { newAlly } from "./allies";
 import { missingAmount, type Requirement } from "./requirements";
 import { funds, recordProduction } from "./statistics";
 import { goldValue } from "./gold";
@@ -9,9 +9,8 @@ import {
   recipes,
   type Life,
 } from "../content/life";
-import { farm, economy, gate } from "../content/rules";
+import { economy, gate } from "../content/rules";
 import type { State } from "./game";
-import { active, dispatch } from "./estate";
 export function lab() {
   return {
     era: 0,
@@ -66,9 +65,7 @@ export function recipeBlock(s: State, k: Life) {
 }
 export function dispatchBlock(s: State) {
   if (!s.lab.product || s.lab.left) return "完成前です";
-  return s.units.length >= active(s) && s.queue.length >= farm.queue
-    ? "出撃待ち満員"
-    : "";
+  return "";
 }
 
 export function operate(s: State, k: LabAction["task"]) {
@@ -97,15 +94,7 @@ export function operate(s: State, k: LabAction["task"]) {
   } else if (k === "collect") {
     const block = dispatchBlock(s);
     if (block || !l.product) return block;
-    dispatch(s, {
-      id: s.nextId++,
-      crop: l.product,
-      x: gate.x - 3,
-      y: gate.y,
-      hp: maxAllyHP(s, l.product),
-      cool: 0,
-      hit: 0,
-    });
+    s.units.push(newAlly(s, l.product, gate.x - 3, gate.y));
     l.product = null;
   } else {
     if (!Object.hasOwn(recipes, k)) return "未知のレシピです";

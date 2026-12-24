@@ -15,7 +15,6 @@ import {
   type Building,
   type Crop,
   economy as rule,
-  farm,
   housing,
   plots,
   roads,
@@ -40,10 +39,7 @@ export type Management =
   | { type: "upgrade"; key: keyof typeof upgrades }
   | { type: "reserve"; index: number; crop: Crop; count: number };
 export function estate() {
-  const sites: Structure[] = [
-    { tile: 33, kind: "house", level: 1 },
-    { tile: 14, kind: "store", level: 1 },
-  ];
+  const sites: Structure[] = [{ tile: 14, kind: "store", level: 1 }];
   for (const tile of roads) sites.push({ tile, kind: "road", level: 1 });
   for (const [x, y] of plots)
     sites.push({ tile: x + y * 8, kind: "bed", level: 1 });
@@ -52,7 +48,7 @@ export function estate() {
     lots: 1,
     revision: 0,
     power: 0,
-    army: 0,
+    longevity: 0,
     stock: 0,
     collector: false,
     haul: 0,
@@ -98,15 +94,18 @@ export const point = (tile: number) => [tile % 8, Math.floor(tile / 8)];
 export const level = (s: State, kind: Building) =>
   s.sites.reduce((n, b) => n + (b.kind === kind ? b.level : 0), 0);
 export const beds = (s: State) => level(s, "house") * housing.beds;
-export const active = (s: State) => farm.active + 4 * s.army;
+export const buildCost = (s: State, kind: Building) =>
+  kind === "house" && !beds(s) ? housing.firstCost : buildings[kind].cost;
 export const price = (s: State) =>
   Math.ceil(rule.land * rule.landRate ** (s.lots - 1));
 export const stockLimit = (s: State) => level(s, "store") * rule.storage;
 export const holdLimit = (s: State) => level(s, "store") * rule.held;
 export function entrance(s: State) {
-  return adjacent(s.sites.find((b) => b.kind === "house")!.tile, s.lots).find(
-    (n) => !s.blocked.includes(n),
-  )!;
+  const house = s.sites.find((b) => b.kind === "house");
+  return house
+    ? (adjacent(house.tile, s.lots).find((n) => !s.blocked.includes(n)) ??
+        rule.exit)
+    : rule.exit;
 }
 export function wants(s: State, index: number) {
   const p = s.plots[index];
@@ -121,19 +120,13 @@ export function space(s: State, index: number) {
     return s.held.length < holdLimit(s)
       ? ""
       : "取り置き満杯。倉庫を強化してください";
-  return s.units.length >= active(s) && s.queue.length >= farm.queue
-    ? "出撃待ち満員"
-    : "";
-}
-export function dispatch(s: State, u: Unit) {
-  if (s.units.length < active(s)) s.units.push(u);
-  else s.queue.push(u);
+  return "";
 }
 export const residents = (s: State) => s.workers.length + Number(s.collector);
 
 export function layout(s: State, legacyHousing = false) {
   s.blocked = s.sites.filter((b) => b.kind !== "road").map((b) => b.tile);
-  if (!s.plots.length || !beds(s)) return "畑と住宅を各1つ残してください";
+  if (!s.plots.length) return "畑を1つ残してください";
   if (beds(s) < (legacyHousing ? s.workers.length : residents(s)))
     return "雇用人数が住宅定員を超えます";
   if (stockLimit(s) < s.stock + s.cart.load || holdLimit(s) < s.held.length)
@@ -166,6 +159,7 @@ export function manage(s: State, a: Management): string {
   const money = goldValue(s.money);
   if (a.type === "hireCollector") {
     if (s.collector) return "回収係は雇用済みです";
+    if (!beds(s)) return "先に住宅を建設してください";
     if (residents(s) >= beds(s)) return "住宅が満員です";
     if (money < rule.collectorCost) return "雇用資金が不足しています";
     funds(s, "hire", rule.collectorCost);
@@ -205,11 +199,9 @@ export function manage(s: State, a: Management): string {
     const extra = s.held
       .filter((u) => u.home === p.tile && u.crop === a.crop)
       .slice(a.count);
-    if (extra.length > active(s) + farm.queue - s.units.length - s.queue.length)
-      return "出撃枠が不足しています";
     p.targets[a.crop] = a.count;
     s.held = s.held.filter((u) => !extra.includes(u));
-    for (const u of extra) dispatch(s, u);
+    s.units.push(...extra);
     return "";
   }
   return changeLayout(s, a, true);
@@ -228,7 +220,16 @@ export function placementError(s: State, action: Placement) {
 function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
   const money = goldValue(s.money);
   // Validate a complete candidate layout before cancelling reservations or charging.
-  const next = structuredClone(s);
+  const next = {
+    ...s,
+    ...structuredClone({
+      sites: s.sites,
+      plots: s.plots,
+      held: s.held,
+      workers: s.workers,
+    }),
+    stats: commit ? structuredClone(s.stats) : s.stats,
+  };
   let cost = 0;
   if (a.type === "land") {
     if (s.lots >= rule.maxLots) return "拡張上限です";
@@ -247,7 +248,7 @@ function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
         return "ここには建設できません";
       if (special(a.kind) && !s.studies.includes(a.kind))
         return "施設研究が必要です";
-      cost = buildings[a.kind].cost;
+      cost = buildCost(s, a.kind);
       next.sites.push({
         kind: a.kind,
         tile: a.tile,

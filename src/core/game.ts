@@ -1,6 +1,8 @@
 import { maxAllyHP, studyFrontier } from "./frontier";
+import { expireAllies, newAlly } from "./allies";
 import {
   defaultRecovery,
+  recoveryMaximum,
   recoveryModes,
   recoveryWave,
   type RecoveryPolicy,
@@ -30,13 +32,11 @@ import {
   point,
   beds,
   residents,
-  active,
   entrance,
   manage,
   transport,
   wants,
   space,
-  dispatch,
   type Management,
 } from "./estate";
 import { economy, affinity, multiplier } from "../content/rules";
@@ -47,8 +47,6 @@ import {
   farmJobs,
   crops,
   jobs,
-  housing,
-  obstacles,
   type Crop,
   foe,
   waveDefinition,
@@ -81,6 +79,7 @@ type Action =
   | { type: "repeat" };
 export type Unit = {
   home?: number;
+  expires?: number;
   crop: Species;
   id: number;
   x: number;
@@ -103,7 +102,6 @@ export type State = ReturnType<typeof village> &
     unlocked: Crop[];
     plots: ReturnType<typeof bed>[];
     units: Unit[];
-    queue: Unit[];
     enemies: Unit[];
     nextId: number;
     wave: number;
@@ -129,11 +127,10 @@ export function initial(): State {
     money: String(farm.gold),
     stats: statistics(),
     workers: [],
-    blocked: [33, 14, ...plots.map(([x, y]) => y * 8 + x)],
+    blocked: [14, ...plots.map(([x, y]) => y * 8 + x)],
     unlocked: ["slime"],
     plots: plots.map(([x, y]) => bed(y * 8 + x)),
     units: [],
-    queue: [],
     enemies: [],
     nextId: 1,
     wave: 1,
@@ -156,7 +153,6 @@ export function rescue(s: State) {
     !groundMaterials(s) &&
     !s.cart.load &&
     !s.units.length &&
-    !s.queue.length &&
     s.plots.every((p) => p.stage === "empty")
   );
 }
@@ -236,8 +232,12 @@ export function command(s: State, a: Action, farmOnly = false): string {
   }
   if (a.type === "recovery") {
     if (!recoveryModes.includes(a.mode)) return "敗北時の設定が無効です";
-    if (!Number.isInteger(a.minimum) || a.minimum < 1 || a.minimum > active(s))
-      return "再出撃の必要数は軍団上限以内で選んでください";
+    if (
+      !Number.isInteger(a.minimum) ||
+      a.minimum < 1 ||
+      a.minimum > recoveryMaximum
+    )
+      return `再出撃の必要数は1〜${recoveryMaximum}体で選んでください`;
     if (a.mode === "fallback" && !s.best)
       return "最初のWave攻略後に設定できます";
     s.recovery = { mode: a.mode, minimum: a.minimum };
@@ -254,6 +254,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
       special(a.job) ? !s.studies.includes(a.job) : !Object.hasOwn(jobs, a.job)
     )
       return "職種が無効です";
+    if (!beds(s)) return "先に住宅を建設してください";
     if (residents(s) >= beds(s)) return "住宅が満員です";
     const price = hireCost(s, a.job);
     if (goldValue(s.money) < goldValue(price))
@@ -385,15 +386,11 @@ export function command(s: State, a: Action, farmOnly = false): string {
     const error = space(s, a.index);
     if (error) return error;
     const [x, y] = point(p.tile);
-    const u = {
-      ...unit(s, x, y, maxAllyHP(s, p.crop)),
-      crop: p.crop,
-      home: p.tile,
-    };
+    const u = { ...newAlly(s, p.crop, x, y), home: p.tile };
     recordProduction(s, p.crop);
     if (wants(s, a.index)) s.held.push(u);
     else {
-      dispatch(s, u);
+      s.units.push(u);
       if (!s.best && s.tutorial === "intro" && !farmOnly) s.tutorial = "follow";
     }
     p.stage = "empty";
@@ -435,11 +432,15 @@ function approach(u: Unit, x: number, speed: number) {
       (Math.sin(u.x * 0.8 + phase) * 0.95 + Math.sin(u.x * 1.6 - phase) * 0.35);
   u.y += Math.max(-speed, Math.min(speed, targetY - u.y));
 }
-function nearest(from: Unit, targets: Unit[]) {
+function nearest(
+  from: Unit,
+  targets: Unit[],
+  eligible?: (target: Unit) => boolean,
+) {
   let closest: Unit | undefined;
   let distance = Infinity;
   for (const target of targets) {
-    if (target.hp <= 0) continue;
+    if (target.hp <= 0 || (eligible && !eligible(target))) continue;
     const gap = Math.abs(target.x - from.x);
     if (gap >= distance) continue;
     closest = target;
@@ -454,6 +455,7 @@ export function tick(
   awayWave?: number,
 ) {
   s.clock++;
+  expireAllies(s);
   if (s.drops.some((item) => item.expires <= s.clock))
     s.drops = s.drops.filter((item) => item.expires > s.clock);
   transport(s);
@@ -505,6 +507,7 @@ export function tick(
   const tanks = s.units.filter(
     (u) => fighters[u.crop].role === "タンク" && u.x >= gate.x,
   );
+  const front = tanks.reduce((x, tank) => Math.max(x, tank.x), gate.x);
   for (const u of s.units) {
     const stats = fighters[u.crop];
     if (u.x < gate.x || s.result !== "fight") {
@@ -514,12 +517,11 @@ export function tick(
     if (stats.role === "回復" && !u.cool) {
       const ally = nearest(
         u,
-        s.units.filter(
-          (t) =>
-            t.x >= gate.x &&
-            t.hp < maxAllyHP(s, t.crop) &&
-            Math.abs(t.x - u.x) <= stats.range,
-        ),
+        s.units,
+        (t) =>
+          t.x >= gate.x &&
+          t.hp < maxAllyHP(s, t.crop) &&
+          Math.abs(t.x - u.x) <= stats.range,
       );
       if (ally) {
         const before = ally.hp;
@@ -536,7 +538,6 @@ export function tick(
     }
     const e = nearest(u, s.enemies);
     if (!e) continue;
-    const front = Math.max(gate.x, ...tanks.map((t) => t.x));
     const limit =
       fighters[u.crop].role === "タンク" || !tanks.length
         ? Infinity
@@ -575,16 +576,8 @@ export function tick(
   if (s.result !== "fight") return;
   s.enemies = s.enemies.filter((e) => e.hp);
   for (const e of s.enemies) {
-    const guard = nearest(
-      e,
-      tanks.filter((t) => Math.abs(e.x - t.x) <= foe.range),
-    );
-    const target =
-      guard ??
-      nearest(
-        e,
-        s.units.filter((u) => u.x >= gate.x),
-      );
+    const guard = nearest(e, tanks, (t) => Math.abs(e.x - t.x) <= foe.range);
+    const target = guard ?? nearest(e, s.units, (u) => u.x >= gate.x);
     const x = target?.x ?? gate.x;
     if (Math.abs(e.x - x) > foe.range) approach(e, x, foe.speed);
     else if (!e.cool) {
@@ -625,8 +618,6 @@ export function tick(
     }
   }
   s.units = s.units.filter((u) => u.hp);
-  while (s.units.length < active(s) && s.queue.length)
-    s.units.push(s.queue.shift()!);
   if (!s.gateHP) {
     s.enemies = [];
     if (s.tutorial === "follow") s.tutorial = "manual";

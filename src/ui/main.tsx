@@ -1,4 +1,5 @@
 import { displayGold } from "../core/gold";
+import { lifetimeTicks } from "../core/allies";
 import { purchasesPaused, recoveryWave } from "../core/recovery";
 import {
   commandMilestone,
@@ -12,7 +13,7 @@ import type { Victory } from "../core/battleEvents";
 import { collectionFull } from "../core/drops";
 import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
-import { active, beds, residents } from "../core/estate";
+import { beds, residents } from "../core/estate";
 import { full, nextBattle } from "../core/game";
 import { WaveTrack } from "./WaveTrack";
 import { bossWave, waveLabel, waveDefinition } from "../content/rules";
@@ -22,7 +23,6 @@ import { useEffect, useRef, useState } from "react";
 import { command, initial, rescue, type State, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
 import {
-  farm,
   farmJobs,
   economy,
   stepMs,
@@ -40,6 +40,10 @@ import { SavePanel, Recovery } from "./SavePanel";
 import { playSound } from "./sound";
 import { goldEffects } from "./goldEffects";
 const s = initial();
+const compactCombat = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
 const session = new Session(s, () => update());
 const tools = {
   auto: "おまかせ",
@@ -176,14 +180,13 @@ const snapshot = () =>
     s.lab,
     s.power,
     s.frontierLevel,
-    s.army,
+    s.longevity,
     s.collector,
     s.haul,
     s.plots.map((p) => p.targets),
     s.wave,
     s.best,
     s.units.length,
-    s.queue.length,
     s.gateHP,
     s.enemies.length,
     bossWave(s.wave) ? s.enemies[0]?.hp : null,
@@ -362,6 +365,7 @@ function App() {
   const reward = visibleReward();
   const boss =
     bossWave(s.wave) && s.result === "fight" ? s.enemies[0] : undefined;
+  const bossHP = boss ? waveDefinition(s.wave).hp : 0;
   const mark = (target: string) =>
     guide?.target === target ? "suggest" : undefined;
   const plan = s.plots[0].plan;
@@ -437,11 +441,9 @@ function App() {
         <strong ref={balance} title={s.money + " G"}>
           {displayGold(s.money)} G
         </strong>
-        <div>
-          軍団 {s.units.length}/{active(s)}
-        </div>
-        <div>
-          待機 {s.queue.length}/{farm.queue}
+        <div>軍団 {s.units.length} 体</div>
+        <div title="収穫・受け取りからのゲーム内時間。取り置きや離席中も経過します。">
+          寿命 {(lifetimeTicks(s) * stepMs) / 1000} 秒
         </div>
         <div>
           Wave {waveLabel(s.wave)}{" "}
@@ -473,10 +475,14 @@ function App() {
               ＋
             </button>
             <button
+              className={mark("build")}
               aria-pressed={building}
               onClick={() => {
                 if (building) setBuilding(false);
-                else startBuilding();
+                else
+                  startBuilding(
+                    guide?.target === "build" ? "house" : undefined,
+                  );
               }}
             >
               建設
@@ -645,9 +651,10 @@ function App() {
             </small>
           </h2>
           {boss && (
-            <label className="boss-health">
-              ボス HP {boss.hp}/{waveDefinition(s.wave).hp}
-              <progress value={boss.hp} max={waveDefinition(s.wave).hp} />
+            <label className="boss-health" title={`${boss.hp} / ${bossHP}`}>
+              ボス HP {compactCombat.format(boss.hp)}/
+              {compactCombat.format(bossHP)}
+              <progress value={boss.hp} max={bossHP} />
             </label>
           )}
           <WaveTrack s={s} send={send} />
@@ -691,7 +698,11 @@ function App() {
                   }}
                 />
               ) : panel === "staff" ? (
-                <Staff s={s} send={send} />
+                <Staff
+                  s={s}
+                  send={send}
+                  buildHouse={() => startBuilding("house")}
+                />
               ) : (
                 <Plans
                   s={s}
