@@ -1,6 +1,7 @@
-import { fighters, lastStoryWave, type Species } from "../content/rules";
+import { fighters, type Species } from "../content/rules";
 import { goldValue } from "./gold";
 import type { State } from "./game";
+import { hasSkill } from "./skills";
 import { funds } from "./statistics";
 
 export const frontier = {
@@ -14,11 +15,13 @@ export const frontierCost = (s: State) =>
   frontier.baseCost * (BigInt(s.frontierLevel) + 1n) ** 4n;
 
 export const maxAllyHP = (s: State, kind: Species) =>
-  fighters[kind].hp + frontier.hpPerLevel * s.frontierLevel;
+  fighters[kind].hp +
+  frontier.hpPerLevel * s.frontierLevel +
+  (kind === "slime" && hasSkill(s, "slimeGuard") ? 3 : 0);
 
 export function frontierBlock(s: State) {
-  if (s.lab.era < 3 || s.best < lastStoryWave)
-    return "未来生命工学と第2章の攻略で解放します";
+  if (s.lab.era < 3 || !hasSkill(s, "frontier"))
+    return "スキルツリーで継続軍団研究を解放してください";
   if (s.frontierLevel >= frontier.maxLevel) return "研究上限です";
   if (s.lab.points < frontier.pointCost) return "研究ポイントが不足しています";
   if (goldValue(s.money) < frontierCost(s)) return "研究資金が不足しています";

@@ -1,6 +1,6 @@
 import { goldValue } from "./gold";
 import type { State } from "./game";
-import { gate, jobs } from "../content/rules";
+import { gate, farmManager } from "../content/rules";
 import { beds, buildCost } from "./estate";
 export const modes = ["intro", "follow", "manual", "skip", "done"] as const;
 export type Tutorial = (typeof modes)[number];
@@ -14,7 +14,7 @@ export function guidance(s: State): Guidance | null {
   if (s.tutorial === "skip" || s.tutorial === "done") return null;
   if (s.best && s.result !== "lost" && !s.preparing) {
     const needHouse = !beds(s);
-    const cost = needHouse ? buildCost(s, "house") : jobs.plant.cost;
+    const cost = needHouse ? buildCost(s, "house") : farmManager.cost;
     if (goldValue(s.money) < cost) {
       if (s.stock)
         return {
@@ -38,8 +38,8 @@ export function guidance(s: State): Guidance | null {
         target: "staff",
         text:
           s.result === "won"
-            ? "初勝利！「雇用」で種まき係を雇おう"
-            : "「雇用」で種まき係を雇おう",
+            ? "初勝利！「雇用」で畑の管理人を雇おう"
+            : "「雇用」で畑の管理人を雇おう",
       };
   }
   if ((s.preparing || s.result === "lost") && s.units.length)
@@ -81,11 +81,6 @@ export function guidance(s: State): Guidance | null {
       target: "wait",
       stage: "wet",
       text: "成長中。青いゲージが満ちるまで待とう",
-    };
-  if (s.held.length && !s.units.length)
-    return {
-      target: "economy",
-      text: "農場マップの「建設」で畑の取り置きを減らすと出撃",
     };
   return {
     target: "plant",

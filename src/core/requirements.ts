@@ -9,14 +9,11 @@ export type Resource =
   | "gear"
   | "parts"
   | "fluid"
-  | "slime"
-  | "mash"
   | "slimeSoul";
 
 export type Requirement = {
   resource: Resource;
   amount: number;
-  reserve?: number;
 };
 
 export function available(s: State, resource: Resource): number | string {
@@ -29,16 +26,13 @@ export function available(s: State, resource: Resource): number | string {
       return s.lab[resource];
     case "slimeSoul":
       return s.souls.slime;
-    case "slime":
-    case "mash":
-      return s.held.filter((u) => u.crop === resource).length;
     default:
       return s[resource];
   }
 }
 
 export function missingAmount(s: State, needed: Requirement) {
-  const total = needed.amount + (needed.reserve ?? 0);
+  const total = needed.amount;
   const owned = available(s, needed.resource);
   if (typeof owned === "string") {
     const deficit = goldValue(total) - goldValue(owned);

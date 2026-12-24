@@ -256,7 +256,7 @@ export function artwork(scene: Phaser.Scene, s: State) {
     paintBuilding(preview.context, kind, 0, 0, theme);
     preview.refresh();
   }
-  if (scene.textures.exists("enemy")) return;
+  if (scene.textures.exists("sprig")) return;
   for (const [key, rows] of Object.entries({
     ranch: worker("g"),
     pond: worker("v"),
@@ -335,7 +335,48 @@ export function artwork(scene: Phaser.Scene, s: State) {
       "k..kkrrkk....",
       ".....kyk.....",
     ],
-    enemy,
+    sprig: enemy,
+    shell: [
+      "...kkkkkkk...",
+      "..kddbbddbk..",
+      ".kddkkkdbbbk.",
+      "kbbkdddkbbbbk",
+      "kbbbdwwkdbbbk",
+      "kbkbbkkbbkbkk",
+      ".kwkkkkkkkwk.",
+      "..kk.....kk..",
+    ],
+    fang: [
+      "..kk.....kk..",
+      ".krbk...kbrk.",
+      ".krrrkkkrrrk.",
+      "krrkwrrrwkrrk",
+      ".krwkkkkkwrk.",
+      ".kkrbrwbrbkk.",
+      "...kkk.kkk...",
+    ],
+    wisp: [
+      ".......k.....",
+      "......kyk....",
+      "....kkyyrk...",
+      "...kyywyyrk..",
+      "..krywywryk..",
+      "...kryyrrk...",
+      "....krrkk....",
+      ".....kk......",
+      ".......k.....",
+    ],
+    warden: [
+      "..kk.....kk..",
+      ".kbbk...kbbk.",
+      ".kbppkkkppbk.",
+      "kbbbpppppbbbk",
+      "kbkwwbkbwwkbk",
+      "kbbkkpppkkbbk",
+      "kkbpvvwvpbkkk",
+      ".kbbpppppbbk.",
+      "..kkk...kkk..",
+    ],
     slime: sprout,
     leaves,
     mash,

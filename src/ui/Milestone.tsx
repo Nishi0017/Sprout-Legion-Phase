@@ -1,3 +1,4 @@
+import { skills } from "../content/skills";
 import { eras, recipes } from "../content/life";
 import {
   affinity,
@@ -35,10 +36,16 @@ export function commandMilestone(
   if (action.type === "hire" && !hadAutomation && s.stats.automationReached)
     return {
       kind: "automation",
-      title: "農場の自動化 3/3",
+      title: "畑の管理を自動化",
       detail: "種まき・水やり・収穫を係に任せられます",
     };
   switch (action.type) {
+    case "unlockSkill":
+      return {
+        kind: "research",
+        title: skills[action.id].name,
+        detail: skills[action.id].effect,
+      };
     case "frontierStudy":
       return {
         kind: "research",

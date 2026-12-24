@@ -7,7 +7,6 @@ import {
   methods,
   stepMs,
   villageRules,
-  waveLabel,
   type Crop,
   type Method,
   type Species,
@@ -19,7 +18,7 @@ import { Requirements } from "./Requirements";
 
 const species = Object.keys(fighters) as Species[];
 const fields = {
-  boar: ["ranch", "取り置きマッシュを親にし、餌で育てる"],
+  boar: ["ranch", "牧場に迎えたマッシュを親にし、餌で育てる"],
   turtle: ["pond", "稚体を購入し、餌で育てる"],
   fin: ["pier", "釣具を使って釣る"],
   koi: ["pier", `釣具を使って釣る（出現率 ${villageRules.rare}%）`],
@@ -31,7 +30,9 @@ function acquisition(kind: Species) {
     const price = crops[crop].research;
     return {
       source: "畑で栽培",
-      condition: price ? `作物研究 ${price} Gで解放` : "最初から栽培可能",
+      condition: price
+        ? `スキルツリーで ${price} Gと実績を満たして解放`
+        : "最初から栽培可能",
       action: `種 ${crops[crop].price} G。水やりから ${(crops[crop].grow * stepMs) / 1000} 秒で収穫可能（畑Lv.1）。`,
     };
   }
@@ -39,7 +40,7 @@ function acquisition(kind: Species) {
     const [method, action] = fields[kind as keyof typeof fields];
     return {
       source: methods[method].name,
-      condition: `Wave ${waveLabel(villageRules.wave)}攻略・マッシュ研究で里へ昇格し、${methods[method].name}を研究 ${methods[method].research} G。建設 ${methods[method].cost} G。`,
+      condition: `スキルツリーで${methods[method].name}を解放し、${methods[method].cost} Gで建設。`,
       action,
     };
   }

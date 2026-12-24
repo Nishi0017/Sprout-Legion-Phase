@@ -1,9 +1,10 @@
 import { purchasesPaused } from "./recovery";
-import { methods, special } from "../content/rules";
-import { shortage } from "./village";
+import { farmManager, methods, special } from "../content/rules";
+import { nurseryNeeded, parentSeed, shortage } from "./village";
 import { housing, jobs, roads, plots, farm, crops } from "../content/rules";
 import { space } from "./estate";
-import type { State, Job } from "./game";
+import type { State, Job, Tool } from "./game";
+import { hasSkill } from "./skills";
 import { goldAmount, goldValue } from "./gold";
 
 export type Worker = {
@@ -20,15 +21,29 @@ export type Worker = {
 };
 export function hireCost(s: State, job: Job) {
   const count = BigInt(s.workers.filter((w) => w.job === job).length);
-  const base = BigInt(special(job) ? methods[job].wage : jobs[job].cost);
+  const base = BigInt(
+    special(job)
+      ? methods[job].wage
+      : job === "farmer"
+        ? farmManager.cost
+        : jobs[job].cost,
+  );
   const numerator = base * housing.rate.numerator ** count;
   const denominator = housing.rate.denominator ** count;
   return goldAmount((numerator + denominator - 1n) / denominator);
 }
+export const jobName = (job: Job) =>
+  special(job)
+    ? methods[job].job
+    : job === "farmer"
+      ? farmManager.name
+      : jobs[job].name;
+
 export function duration(tile: number, s?: State) {
   if (s) {
     const road = s.sites.find((b) => b.kind === "road" && b.tile === tile);
-    return road ? 4 - road.level : housing.grassTicks;
+    const ticks = road ? 4 - road.level : housing.grassTicks;
+    return Math.max(1, ticks - Number(hasSkill(s, "quickSteps")));
   }
   return roads.includes(tile) ? housing.roadTicks : housing.grassTicks;
 }
@@ -80,11 +95,24 @@ export function release(w: Worker) {
   w.route = [];
   w.blocked = "";
 }
+export function plotTask(
+  s: State,
+  job: Tool | "farmer",
+  index: number,
+): Tool | undefined {
+  const p = s.plots[index];
+  if (!p) return;
+  if (job !== "farmer") return p.stage === jobs[job].stage ? job : undefined;
+  return (
+    { empty: "plant", seed: "water", wet: undefined, ready: "harvest" } as const
+  )[p.stage];
+}
 function pausesPurchase(s: State, w: Worker, index: number) {
   if (!purchasesPaused(s)) return false;
-  if (w.job === "plant") return true;
-  const batch =
-    w.job === "pond" ? s.sites[index - s.plots.length]?.batch : undefined;
+  if (!special(w.job)) return plotTask(s, w.job, index) === "plant";
+  const site = s.sites[index - s.plots.length];
+  if (w.job === "ranch" && site && nurseryNeeded(s, site)) return true;
+  const batch = w.job === "pond" ? site?.batch : undefined;
   return !!batch && !batch.fry && !batch.remaining && !batch.ready.length;
 }
 
@@ -109,7 +137,7 @@ function reserve(s: State, w: Worker, free: boolean) {
         w.blocked = purchasePaused;
         continue;
       }
-      const error = shortage(s, b);
+      const error = shortage(s, b, true);
       if (error) {
         w.blocked = error;
         continue;
@@ -127,46 +155,58 @@ function reserve(s: State, w: Worker, free: boolean) {
     }
     return;
   }
-  if (w.job === "plant" && purchasesPaused(s)) {
-    w.blocked = purchasePaused;
-    return;
-  }
-  for (let j = 0; j < s.plots.length; j++) {
-    const i = (w.cursor + j) % s.plots.length,
-      p = s.plots[i];
-    if (
-      p.stage !== jobs[w.job].stage ||
-      s.workers.some((other) => other.target === i)
-    )
-      continue;
-    if (
-      w.job === "plant" &&
-      !free &&
-      goldValue(s.money) < crops[p.plan].price
-    ) {
-      w.blocked = "種代不足";
-      continue;
+  const job = w.job;
+  const parentNeeded = job === "farmer" && parentSeed(s);
+  for (const preferred of job === "farmer"
+    ? (["harvest", "water", "plant"] as const)
+    : [job]) {
+    for (let j = 0; j < s.plots.length; j++) {
+      const i = (w.cursor + j) % s.plots.length,
+        p = s.plots[i];
+      if (
+        plotTask(s, job, i) !== preferred ||
+        s.workers.some((other) => other.target === i)
+      )
+        continue;
+      if (preferred === "plant" && purchasesPaused(s)) {
+        w.blocked = purchasePaused;
+        continue;
+      }
+      const crop = parentNeeded ? "mash" : p.plan;
+      if (
+        preferred === "plant" &&
+        !free &&
+        goldValue(s.money) < crops[crop].price
+      ) {
+        w.blocked = "種代不足";
+        continue;
+      }
+      if (preferred === "harvest" && space(s, i)) {
+        w.blocked = space(s, i);
+        continue;
+      }
+      const route = routeTo(w.tile, adjacent(p.tile, s.lots), s.blocked, s);
+      if (!route) {
+        w.blocked = "到達不能";
+        continue;
+      }
+      w.target = i;
+      w.route = route;
+      w.blocked = "";
+      w.cursor = (i + 1) % s.plots.length;
+      return;
     }
-    if (w.job === "harvest" && space(s, i)) {
-      w.blocked = space(s, i);
-      continue;
-    }
-    const route = routeTo(w.tile, adjacent(p.tile, s.lots), s.blocked, s);
-    if (!route) {
-      w.blocked = "到達不能";
-      continue;
-    }
-    w.target = i;
-    w.route = route;
-    w.blocked = "";
-    w.cursor = (i + 1) % s.plots.length;
-    return;
   }
 }
+
 export function work(
   s: State,
   free: boolean,
-  perform: (job: Job, i: number) => string,
+  perform: (
+    job: Tool | Exclude<Job, Tool | "farmer">,
+    i: number,
+    farmer: boolean,
+  ) => string,
 ) {
   for (const w of s.workers) {
     // Finish the current step even if manual input cancelled the job.
@@ -189,12 +229,12 @@ export function work(
       w.blocked = purchasePaused;
       continue;
     }
-    if (
-      (special(w.job)
-        ? s.sites[w.target - s.plots.length]?.kind !== w.job
-        : s.plots[w.target].stage !== jobs[w.job].stage) ||
-      w.route.some((n) => s.blocked.includes(n))
-    ) {
+    const task = special(w.job)
+      ? s.sites[w.target - s.plots.length]?.kind === w.job
+        ? w.job
+        : undefined
+      : plotTask(s, w.job, w.target);
+    if (!task || w.route.some((n) => s.blocked.includes(n))) {
       release(w);
       continue;
     }
@@ -203,8 +243,9 @@ export function work(
       w.progress = 1;
       continue;
     }
-    if (++w.work >= housing.workTicks) {
-      const error = perform(w.job, w.target);
+    const faster = w.job === "farmer" && hasSkill(s, "farmTools");
+    if (++w.work >= housing.workTicks - (faster ? 3 : 0)) {
+      const error = perform(task, w.target, w.job === "farmer");
       release(w);
       if (error) w.blocked = error;
     }

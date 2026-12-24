@@ -64,7 +64,7 @@ export function resume(save: Save, now: number) {
       !s.restart &&
       s.result !== "fight" &&
       s.result !== "lost" &&
-      s.units.length &&
+      s.units.some((u) => u.ranch === undefined) &&
       groundMaterials(s) + combatCapacity <= economy.buffer
     ) {
       command(s, { type: "wave", wave });
@@ -94,7 +94,7 @@ export function resume(save: Save, now: number) {
     !wave &&
     !s.preparing &&
     s.nextId > beforeId &&
-    s.units.length &&
+    s.units.some((u) => u.ranch === undefined) &&
     s.result === "idle"
   )
     s.restart = 1;

@@ -1,22 +1,14 @@
 import { maxAllyHP } from "../core/frontier";
 import { Lab } from "./Lab";
 import { Requirements, type Travel } from "./Requirements";
-import { missingAmount } from "../core/requirements";
 import {
-  waveLabel,
   type Method,
   methods,
   specialists,
   creatures,
   villageRules as rules,
 } from "../content/rules";
-import {
-  locked,
-  taskLabel,
-  shortage,
-  capacity,
-  facilityInputs,
-} from "../core/village";
+import { taskLabel, shortage, capacity, facilityInputs } from "../core/village";
 import type { State, command } from "../core/game";
 
 export function Village({
@@ -25,12 +17,14 @@ export function Village({
   go,
   place,
   showLab,
+  showSkills,
 }: {
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
   go: Travel;
   place: (method: Method) => void;
   showLab: boolean;
+  showSkills: () => void;
 }) {
   if (!s.advanced)
     return (
@@ -39,13 +33,7 @@ export function Village({
         <p>
           牧場・池・釣り場の研究を解放します。資金、建物、軍団を引き継ぎます。
         </p>
-        <p>
-          最高 Wave {s.best ? waveLabel(s.best) : "—"} / {waveLabel(rules.wave)}
-          　マッシュ研究 {s.unlocked.includes("mash") ? "済" : "未"}
-        </p>
-        <button disabled={locked(s)} onClick={() => send({ type: "advance" })}>
-          生き物の里に進む
-        </button>
+        <button onClick={showSkills}>里の解放条件をスキルツリーで確認</button>
       </>
     );
   return (
@@ -85,7 +73,7 @@ export function Village({
         const def = methods[kind];
         const known = s.studies.includes(kind);
         const sites = s.sites.filter((b) => b.kind === kind);
-        const cost = { resource: "gold", amount: def.research } as const;
+
         return (
           <div className="method" key={kind}>
             <h3>
@@ -96,23 +84,15 @@ export function Village({
             </h3>
             <p>
               {kind === "ranch"
-                ? "取り置いたマッシュを親にし、餌1個で岩イノシシを育てます。親は繰り返し繁殖できます。"
+                ? "牧畜員がマッシュを親に迎え、敵素材から餌を用意して岩イノシシを育てます。"
                 : kind === "pond"
-                  ? "稚体をまとめて購入し、1体に餌1個で水属性の泡ウミガメを育てます。"
-                  : "釣具1個で飛び魚を釣ります。紅蓮鯉の確率は" +
+                  ? "養殖員が稚体を購入し、敵素材から餌を用意して泡ウミガメを育てます。"
+                  : "釣り人が敵素材から釣具を用意して飛び魚を釣ります。紅蓮鯉の確率は" +
                     rules.rare +
                     "％です。"}
             </p>
             {!known ? (
-              <>
-                <Requirements s={s} needs={[cost]} />
-                <button
-                  disabled={!!missingAmount(s, cost)}
-                  onClick={() => send({ type: "study", method: kind })}
-                >
-                  {def.name}研究 {def.research} G
-                </button>
-              </>
+              <button onClick={showSkills}>{def.name}の解放条件を確認</button>
             ) : (
               <>
                 <button onClick={() => place(kind)}>
@@ -123,12 +103,25 @@ export function Village({
                     tile = b.tile;
                   const needs = facilityInputs(b);
                   const block = shortage(s, b);
+                  const staffed =
+                    !p.paused && s.workers.some((w) => w.job === kind);
                   return (
                     <div key={tile} className="facility">
                       <small>
                         マス {tile + 1}　Lv.{b.level}　育成枠 {capacity(b)}
                         　完成 {p.ready.length} {p.parent ? "・親あり" : ""}
                       </small>
+                      {staffed && (
+                        <small>
+                          専任NPCが稼働中
+                          {kind === "ranch" &&
+                          !p.parent &&
+                          !p.remaining &&
+                          !p.ready.length
+                            ? " ・ 親用マッシュ待ち"
+                            : ""}
+                        </small>
+                      )}
                       <div className="row">
                         <button
                           disabled={!!block}
@@ -152,7 +145,7 @@ export function Village({
                       {!needs.length && !p.remaining && block && <p>{block}</p>}
                       {p.parent && !p.remaining && !p.ready.length && (
                         <button onClick={() => send({ type: "retire", tile })}>
-                          親を取り置きに戻す
+                          親を出撃させる
                         </button>
                       )}
                     </div>

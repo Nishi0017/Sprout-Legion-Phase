@@ -1,15 +1,8 @@
+import { jobName } from "../core/workers";
 import { displayGold, goldValue } from "../core/gold";
 import { useEffect, useState } from "react";
 import { labRules } from "../content/life";
-import {
-  buildings,
-  economy,
-  fighters,
-  jobs,
-  methods,
-  special,
-  type Species,
-} from "../content/rules";
+import { buildings, economy, fighters, type Species } from "../content/rules";
 import { collectionFull } from "../core/drops";
 import { cartCapacity, point, stockLimit } from "../core/estate";
 import type { State } from "../core/game";
@@ -92,7 +85,7 @@ function Operations({ s }: { s: State }) {
         />
         <Row
           title="出撃中"
-          value={`${s.units.length} 体 ・ 取り置き ${s.held.length} 体`}
+          value={`${s.units.filter((u) => u.ranch === undefined).length} 体`}
         />
         <Row title="倉庫" value={`${s.stock}/${stockLimit(s)} 個`} />
         <Row
@@ -103,7 +96,7 @@ function Operations({ s }: { s: State }) {
         {s.workers.map((w) => (
           <Row
             key={w.id}
-            title={special(w.job) ? methods[w.job].job : jobs[w.job].name}
+            title={jobName(w.job)}
             value={
               w.progress || w.route.length
                 ? "移動中"

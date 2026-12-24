@@ -216,6 +216,7 @@ it("研究と矩形指定は次の種から反映、成長中の種類は維持"
   expect(command(s, plan)).toBeTruthy();
   expect(command(s, { type: "research", crop: "mash" })).toBeTruthy();
   s.money = "100";
+  s.stats.produced.slime = 3;
   command(s, { type: "research", crop: "mash" });
   expect(command(s, { type: "research", crop: "mash" })).toBeTruthy();
   command(s, plan);
@@ -234,6 +235,7 @@ it("研究と矩形指定は次の種から反映、成長中の種類は維持"
 it("ソーンは後衛から攻撃し、接敵したマッシュが攻撃を受ける", () => {
   const s = initial();
   s.money = "200";
+  Object.assign(s.stats, { produced: { slime: 3 }, enemyKills: { sprig: 6 } });
   for (const [i, crop] of (["thorn", "mash"] as const).entries()) {
     command(s, { type: "research", crop });
     command(s, { type: "plan", crop, from: i, to: i });
@@ -290,6 +292,7 @@ it("収穫係も多数が出撃中のまま補充を続ける", () => {
 it("緊急種は高価な指定を変更せずスライムを1体だけ生産する", () => {
   const s = staffed();
   s.money = "80";
+  s.stats.enemyKills.sprig = 6;
   command(s, { type: "research", crop: "thorn" });
   command(s, { type: "plan", from: 0, to: 3, crop: "thorn" });
   run(s, 120);
@@ -432,7 +435,7 @@ it("未回収ドロップは消滅し、戦場満杯で保留中の周回が再�
   expect(s.souls.slime).toBe(0);
 });
 
-it("戦闘死亡で位置付きの魂・素材が発生し、保存後に一度だけ手動回収できる", () => {
+it("戦闘死亡で魂を自動回収し、素材だけを保存後に一度だけ手動回収できる", () => {
   const s = initial();
   grow(s);
   harvest(s);
@@ -442,16 +445,12 @@ it("戦闘死亡で位置付きの魂・素材が発生し、保存後に一度�
   s.enemies[0].hp = 1;
   s.enemies[1].x = 14;
   tick(s);
-  expect(s.drops.map((d) => [d.soul, d.x, d.y])).toEqual([
-    [null, 14, 4],
-    ["slime", 14, 4],
-  ]);
-  expect(s.souls.slime).toBe(0);
+  expect(s.drops.map((d) => [d.soul, d.x, d.y])).toEqual([[null, 14, 4]]);
+  expect(s.souls.slime).toBe(1);
   const copy = decode(encode(s, 0)).state;
-  const [material, soul] = copy.drops;
+  const [material] = copy.drops;
   expect(pick(copy, material.id)).toBe("");
   expect(pick(copy, material.id)).toBeTruthy();
-  expect(pick(copy, soul.id)).toBe("");
   expect([copy.stock, copy.souls.slime, copy.money]).toEqual([1, 1, "54"]);
 });
 
@@ -509,12 +508,12 @@ it("保存復元、旧版移行、破損や重複IDを拒否", () => {
   run(copy.state, 150);
   run(s, 150);
   expect(copy.state).toEqual(s);
-  expect(decode(raw.replace('"version":4', '"version":0')).version).toBe(
+  expect(decode(raw.replace('"version":5', '"version":0')).version).toBe(
     saveVersion,
   );
   for (const invalid of [
     "broken",
-    raw.replace('"version":4', '"version":5'),
+    raw.replace('"version":5', '"version":6'),
     raw.replace('"stock":0', '"stock":-1'),
   ])
     expect(() => decode(invalid)).toThrow();
@@ -620,6 +619,10 @@ function villageGame(method: Method) {
   const s = withHouse();
   s.money = "1500";
   s.best = 3;
+  Object.assign(s.stats, {
+    produced: { slime: 12, mash: 2 },
+    enemyKills: { sprig: 10 },
+  });
   command(s, { type: "research", crop: "mash" });
   expect(command(s, { type: "advance" })).toBe("");
   expect(command(s, { type: "study", method })).toBe("");
@@ -627,31 +630,44 @@ function villageGame(method: Method) {
   return s;
 }
 const tendSite = (s: State) => command(s, { type: "tend", tile: 18 });
-it("昇格と研究の条件を満たすまで建設・雇用を拒否", () => {
+it("Waveを進めなくても実績で里を解放し、前提と資金を検証する", () => {
   const s = initial();
   s.money = "500";
-  expect(command(s, { type: "advance" })).toBeTruthy();
-  s.best = 3;
-  expect(command(s, { type: "advance" })).toBeTruthy();
-  command(s, { type: "research", crop: "mash" });
-  expect(command(s, { type: "advance" })).toBe("");
-  for (const method of specialists) {
+  expect(command(s, { type: "unlockSkill", id: "village" })).toContain(
+    "スライム",
+  );
+  for (const method of specialists)
     expect(command(s, { type: "build", kind: method, tile: 18 })).toBeTruthy();
-    expect(command(s, { type: "hire", job: method })).toBeTruthy();
-  }
-  expect(s.money).toBe("440");
+  s.stats.produced.slime = 6;
+  expect(command(s, { type: "unlockSkill", id: "village" })).toContain(
+    "芽ゴブリン",
+  );
+  s.stats.enemyKills.sprig = 6;
+  expect(command(s, { type: "unlockSkill", id: "village" })).toBe("");
+  expect(s.best).toBe(0);
+  expect(command(s, { type: "unlockSkill", id: "ranch" })).toContain(
+    "マッシュ",
+  );
+  expect(command(s, { type: "unlockSkill", id: "mash" })).toBe("");
+  s.stats.produced.mash = 2;
+  expect(command(s, { type: "unlockSkill", id: "ranch" })).toBe("");
+  expect(command(s, { type: "unlockSkill", id: "ranch" })).toContain(
+    "解放済み",
+  );
+  expect(s.money).toBe("360");
+  expect(decode(encode(s, 0)).state.advanced).toBe(true);
 });
 it("牧畜の親は取り置きから移動し、子のみ出撃、育成中の撤去拒否と返却", () => {
   const s = villageGame("ranch");
-  expect(tendSite(s)).toContain("親");
-  command(s, { type: "reserve", crop: "mash", index: 0, count: 1 });
+  expect(tendSite(s)).toBe("");
   command(s, { type: "plan", crop: "mash", from: 0, to: 0 });
   grow(s);
   run(s, 70);
   harvest(s);
-  const parent = s.held[0].id;
-  expect(tendSite(s)).toBe("");
-  expect(s.held).toHaveLength(0);
+  const parent = s.units[0].id;
+  expect(s.units[0].ranch).toBe(18);
+  run(s, 35);
+  expect(s.units).toHaveLength(0);
   expect(tendSite(s)).toContain("餌不足");
   s.stock = 1;
   command(s, { type: "craft", item: "feed" });
@@ -663,7 +679,7 @@ it("牧畜の親は取り置きから移動し、子のみ出撃、育成中の�
   command(copy, { type: "tend", tile: 17 });
   expect(copy.units.map((u) => u.crop)).toEqual(["boar"]);
   expect(command(copy, { type: "retire", tile: 17 })).toBe("");
-  expect(copy.held[0].id).toBe(parent);
+  expect(copy.units.at(-1)?.id).toBe(parent);
   expect(copy.feed).toBe(3);
 });
 it("池の稚体・餌は一度だけ消費し、供給後は養殖員が再開", () => {
@@ -671,7 +687,7 @@ it("池の稚体・餌は一度だけ消費し、供給後は養殖員が再開"
   command(s, { type: "hire", job: "pond" });
   const money = Number(s.money);
   run(s, 80);
-  expect(s.workers[0].blocked).toBe("餌不足");
+  expect(s.workers[0].blocked).toContain("餌不足");
   expect(Number(s.money)).toBe(money - 4);
   expect(command(s, { type: "craft", item: "feed" })).toBeTruthy();
   s.stock = 1;
@@ -718,7 +734,7 @@ it("釣り人の予約と手動操作は競合せず離席中も釣具上限を�
   const after = resume(decode(encode(s, 0)), 120000).save.state;
   expect(after.units).toHaveLength(3);
   expect(after.gear).toBe(0);
-  expect(after.workers[0].blocked).toBe("釣具不足");
+  expect(after.workers[0].blocked).toContain("釣具不足");
 });
 it("Phase 4の形式から畑・資金・取り置きを維持して移行", () => {
   const s = initial();
@@ -733,7 +749,8 @@ it("Phase 4の形式から畑・資金・取り置きを維持して移行", () 
   });
   const loaded = decode(raw);
   expect(loaded.version).toBe(saveVersion);
-  expect(loaded.state.held).toEqual(s.held);
+  expect(loaded.state.held).toHaveLength(0);
+  expect(loaded.state.units).toEqual(s.held);
   expect(loaded.state.money).toBe("49");
   expect(loaded.state.souls.boar).toBe(0);
   expect(loaded.state.souls.slime).toBe(2);
@@ -773,20 +790,16 @@ it("v2から移行し、研究員の二重雇用を拒否、離席中の研究�
   expect(s.lab.points).toBe(0);
   expect(task(s, "study")).toBeTruthy();
 });
-it("召喚で最後の取り置きを守り、素材を一度だけ消費し、保存後も一度だけ出撃", () => {
+it("魂と素材だけで召喚し、保存を挟んでも二重消費・出撃がない", () => {
   const s = labGame();
   Object.assign(s.lab, { scientist: true, era: 1 });
-  s.souls.slime = 2;
-  command(s, { type: "reserve", index: 0, crop: "slime", count: 2 });
-  grow(s);
-  harvest(s);
+  s.souls.slime = 1;
   expect(task(s, "fairy")).toBeTruthy();
-  expect(s.souls.slime).toBe(2);
-  grow(s);
-  harvest(s);
+  expect(s.stock).toBe(20);
+  s.souls.slime++;
   expect(task(s, "fairy")).toBe("");
   expect(task(s, "fairy")).toBeTruthy();
-  expect([s.stock, s.souls.slime, s.held.length]).toEqual([18, 0, 1]);
+  expect([s.stock, s.souls.slime]).toEqual([18, 0]);
   run(s, 25);
   const copy = decode(encode(s, 0)).state;
   expect(task(copy, "collect")).toBeTruthy();
@@ -795,8 +808,7 @@ it("召喚で最後の取り置きを守り、素材を一度だけ消費し、�
   expect(task(copy, "collect")).toBeTruthy();
   expect(copy.units.map((u) => u.crop)).toEqual(["fairy"]);
   expect(copy.result).toBe("fight");
-  expect(copy.stats.produced).toEqual({ slime: 2, fairy: 1 });
-  expect(copy.stats.discovered).toEqual(["slime", "fairy"]);
+  expect(copy.stats.produced).toEqual({ fairy: 1 });
   expect(copy.souls.fairy).toBe(0);
 });
 it("加工・培養・上位召喚の収支と自動売却の残量", () => {
@@ -820,7 +832,7 @@ it("加工・培養・上位召喚の収支と自動売却の残量", () => {
     s.held.length,
     s.lab.parts,
     s.lab.fluid,
-  ]).toEqual([7, 1, 1, 0, 0]);
+  ]).toEqual([7, 1, 4, 0, 0]);
   s.stock = 25;
   const gold = Number(s.money);
   task(s, "auto");
@@ -1049,28 +1061,19 @@ it("敵の進路は個体ごとに異なり、保存後も同じ進路を進む"
   expect(copy.enemies).toEqual(s.enemies);
 });
 
-it("レシピの不足数に予備個体を含め、必要数が揃うと予備を残して生産する", () => {
+it("レシピの魂不足を表示し、戦場のスライムを消費せずに生産する", () => {
   const s = labGame();
-  const recipe = "queen";
   Object.assign(s.lab, { era: 3, scientist: true, parts: 1, fluid: 1 });
-  s.souls.slime = 4;
-  command(s, { type: "reserve", index: 0, crop: "slime", count: 3 });
-  const requirements = recipeInputs(recipe);
-  const reserved = requirements.find((need) => need.resource === "slime")!;
-  expect(missingAmount(s, reserved)).toBe(3);
-  for (let i = 0; i < 2; i++) {
-    grow(s);
-    harvest(s);
-  }
-  const before = structuredClone(s);
-  expect(missingAmount(s, reserved)).toBe(1);
-  expect(task(s, recipe)).toContain("1体多く");
-  expect(s).toEqual(before);
-  grow(s);
-  harvest(s);
+  s.souls.slime = 3;
+  s.units.push(newAlly(s, "slime", 8, 4));
+  const requirements = recipeInputs("queen");
+  const souls = requirements.find((need) => need.resource === "slimeSoul")!;
+  expect(missingAmount(s, souls)).toBe(1);
+  expect(task(s, "queen")).toContain("魂");
+  s.souls.slime++;
   expect(requirements.every((need) => missingAmount(s, need) === 0)).toBe(true);
-  expect(task(s, recipe)).toBe("");
-  expect(s.held).toHaveLength(1);
+  expect(task(s, "queen")).toBe("");
+  expect(s.units).toHaveLength(1);
   expect(s.souls.slime).toBe(0);
 });
 
@@ -1430,8 +1433,9 @@ it("継続軍団研究は条件と費用を検証し、既存と新規の仲間�
   const s = labGame();
   s.money = "100000";
   Object.assign(s.lab, { scientist: true, era: 3, points: 10 });
-  expect(command(s, { type: "frontierStudy" })).toContain("第2章");
-  s.best = 20;
+  expect(command(s, { type: "frontierStudy" })).toContain("スキルツリー");
+  s.stats.enemyKills.sprig = 30;
+  expect(command(s, { type: "unlockSkill", id: "frontier" })).toBe("");
   s.plots[0].stage = "ready";
   expect(harvest(s)).toBe("");
   s.units[0].hp -= 2;
@@ -1494,7 +1498,10 @@ it("取り置きと牧場の親も寿命で消え、給餌済みの育成は完�
   run(reopened, 120);
   expect(tendSite(reopened)).toBe("");
   expect(reopened.units.at(-1)?.crop).toBe("boar");
-  expect(tendSite(reopened)).toContain("親");
+  expect(tendSite(reopened)).toBe("");
+  expect(reopened.sites.find((b) => b.kind === "ranch")?.batch?.seeking).toBe(
+    true,
+  );
 });
 
 it("後半はソーンを貯めるだけより、継続補充と生産速度が有利になる", () => {
@@ -1542,4 +1549,70 @@ it("後半はソーンを貯めるだけより、継続補充と生産速度が�
   expect(boss.hp).toBeGreaterThan(waveDefinition(50).hp * 3);
   expect(boss.damage).toBeGreaterThan(waveDefinition(50).damage);
   expect(Number.isSafeInteger(waveDefinition(maxWave).hp)).toBe(true);
+});
+
+it("管理人と施設NPCが親の移送、購入、加工、出撃を離席中も続ける", () => {
+  const s = villageGame("ranch");
+  s.money = "10000";
+  s.stock = 30;
+  for (const [job, tile] of [
+    ["pond", 19],
+    ["pier", 20],
+  ] as const) {
+    expect(command(s, { type: "unlockSkill", id: job })).toBe("");
+    expect(command(s, { type: "build", kind: job, tile })).toBe("");
+  }
+  expect(command(s, { type: "build", kind: "house", tile: 1 })).toBe("");
+  for (const job of ["farmer", "ranch", "pond", "pier"] as const)
+    expect(command(s, { type: "hire", job })).toBe("");
+  expect(command(s, { type: "away", wave: 0 })).toBe("");
+  const after = resume(decode(encode(s, 0)), 112000).save.state;
+  expect(after.plots.every((p) => p.plan === "slime")).toBe(true);
+  expect(after.held).toHaveLength(0);
+  for (const kind of ["slime", "boar", "turtle", "fin"])
+    expect(after.units.some((u) => u.crop === kind)).toBe(true);
+  expect(after.sites.find((b) => b.kind === "ranch")!.batch!.parent?.crop).toBe(
+    "mash",
+  );
+  expect(after.stock).toBeLessThan(30);
+  expect(after.stats.expense.seed).not.toBe("0");
+  expect(decode(encode(after, 112000)).state).toEqual(after);
+});
+
+it("牧畜員だけでも親を育てて繁殖を始められる", () => {
+  const s = villageGame("ranch");
+  s.stock = 5;
+  expect(command(s, { type: "hire", job: "ranch" })).toBe("");
+  for (let i = 0; i < 500; i++) tick(s, true);
+  expect(s.stats.expense.seed).toBe("3");
+  expect(s.stats.produced.mash).toBe(3);
+  expect(s.stats.produced.boar).toBeGreaterThan(0);
+  expect(s.units.some((u) => u.crop === "boar")).toBe(true);
+});
+
+it("敵の種類別討伐を保存し、旧セーブの畑係と未回収の魂を移行する", () => {
+  const s = staffed();
+  s.best = 3;
+  s.money = "500";
+  expect(command(s, { type: "wave", wave: 4 })).toBe("");
+  expect(new Set(s.enemies.map((u) => u.enemy)).size).toBeGreaterThan(2);
+  const target = s.enemies[1];
+  target.hp = 1;
+  s.units.push(newAlly(s, "thorn", target.x - 0.1, target.y));
+  tick(s);
+  expect(s.stats.enemyKills.fang).toBe(1);
+  const old = JSON.parse(encode(s, 0));
+  old.version = 4;
+  old.state.drops.push({
+    id: old.state.nextId++,
+    expires: s.clock + 300,
+    x: 9,
+    y: 4,
+    soul: "mash",
+  });
+  const migrated = decode(JSON.stringify(old)).state;
+  expect(migrated.workers.every((w) => w.job === "farmer")).toBe(true);
+  expect(migrated.souls.mash).toBe(1);
+  expect(migrated.drops.every((d) => !d.soul)).toBe(true);
+  expect(decode(encode(migrated, 0)).state.souls.mash).toBe(1);
 });

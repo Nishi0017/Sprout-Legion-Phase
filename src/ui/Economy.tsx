@@ -1,3 +1,5 @@
+import { SkillTree } from "./SkillTree";
+import { hasSkill } from "../core/skills";
 import { frontier, frontierBlock, frontierCost } from "../core/frontier";
 import { displayGold } from "../core/gold";
 import { lifetimeTicks } from "../core/allies";
@@ -10,21 +12,14 @@ import { missingAmount } from "../core/requirements";
 import { Village } from "./Village";
 import { useState } from "react";
 import type { State, command } from "../core/game";
-import {
-  cartCapacity,
-  stockLimit,
-  holdLimit,
-  upgradeCost,
-} from "../core/estate";
+import { cartCapacity, stockLimit, upgradeCost } from "../core/estate";
 import {
   crops,
   economy,
   upgrades,
   affinity,
   fighters,
-  lastStoryWave,
   stepMs,
-  waveLabel,
   type Method,
   type Species,
 } from "../content/rules";
@@ -35,21 +30,23 @@ export function Economy({
   go,
   place,
   portrait,
+  initialTab = "在庫",
 }: {
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
   go: Travel;
   place: (method: Method) => void;
   portrait: (kind: Species) => string | undefined;
+  initialTab?: string;
 }) {
-  const [tab, choose] = useState("在庫");
+  const [tab, choose] = useState(initialTab);
   const [showLab, setShowLab] = useState(false);
   const material = groundMaterials(s);
   return (
     <>
       <h2 title={s.money + " G"}>経営　{displayGold(s.money)} G</h2>
       <div className="economy-navigation" role="group" aria-label="経営の操作">
-        {["在庫", "研究", "里", "図鑑", "統計"].map((name) => (
+        {["在庫", "スキルツリー", "研究", "里", "図鑑", "統計"].map((name) => (
           <button
             key={name}
             aria-pressed={tab === name}
@@ -65,6 +62,9 @@ export function Economy({
           </button>
         ))}
       </div>
+      {tab === "スキルツリー" && (
+        <SkillTree s={s} unlock={(id) => send({ type: "unlockSkill", id })} />
+      )}
       {tab === "図鑑" && (
         <Bestiary
           s={s}
@@ -74,7 +74,14 @@ export function Economy({
       )}
       {tab === "統計" && <EconomyStats s={s} />}
       {tab === "里" && (
-        <Village s={s} send={send} go={go} place={place} showLab={showLab} />
+        <Village
+          s={s}
+          send={send}
+          go={go}
+          place={place}
+          showLab={showLab}
+          showSkills={() => choose("スキルツリー")}
+        />
       )}
       {tab === "在庫" && (
         <>
@@ -104,7 +111,7 @@ export function Economy({
           </div>
           <div className="economy-card">
             <h3>魂</h3>
-            <p>戦場の未回収 {s.drops.length - material}個</p>
+            <p>戦闘で仲間が倒れると自動で記録されます。</p>
             {(Object.keys(fighters) as Species[])
               .filter((k) => s.souls[k] > 0)
               .map((k) => (
@@ -127,18 +134,6 @@ export function Economy({
               )}
             </div>
           )}
-          <div className="economy-card">
-            <h3>
-              取り置き {s.held.length}/{holdLimit(s)}
-            </h3>
-            {s.unlocked.map((k) => (
-              <div className="economy-card-row" key={k}>
-                <span>{crops[k].name}</span>
-                <b>{s.held.filter((u) => u.crop === k).length}体</b>
-              </div>
-            ))}
-            <button onClick={() => go("reserve")}>取り置き設定へ</button>
-          </div>
         </>
       )}
       {tab === "研究" && (
@@ -181,16 +176,10 @@ export function Economy({
                 継続軍団研究 <small>Lv.{s.frontierLevel}</small>
               </h4>
               <p>仲間の攻撃 +1 ・ 最大HP +{frontier.hpPerLevel}</p>
-              {s.lab.era < 3 || s.best < lastStoryWave ? (
-                <ul>
-                  <li>
-                    未来生命工学　{s.lab.era >= 3 ? "研究済み" : "未研究"}
-                  </li>
-                  <li>
-                    Wave {waveLabel(lastStoryWave)}　
-                    {s.best >= lastStoryWave ? "攻略済み" : "未攻略"}
-                  </li>
-                </ul>
+              {!hasSkill(s, "frontier") ? (
+                <button onClick={() => choose("スキルツリー")}>
+                  解放条件をスキルツリーで確認
+                </button>
               ) : (
                 <>
                   <p>
@@ -214,11 +203,11 @@ export function Economy({
             <p>
               {s.advanced
                 ? "研究ポイントで時代を進め、新しい加工・生産方法を解放します。"
-                : "Wave 1-3攻略とマッシュ研究で里に進めます。"}
+                : "生産・討伐の実績で里を解放します。"}
             </p>
             <button
               onClick={() => {
-                choose("里");
+                choose(s.advanced ? "里" : "スキルツリー");
                 setShowLab(s.advanced);
               }}
             >

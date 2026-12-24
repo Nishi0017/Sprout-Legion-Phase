@@ -55,7 +55,6 @@ export const recipes: Record<
     site: string;
     stock: number;
     souls: number;
-    held: number;
     parts: number;
     fluid: number;
     ticks: number;
@@ -66,7 +65,6 @@ export const recipes: Record<
     site: "祭壇",
     stock: 2,
     souls: 2,
-    held: 1,
     parts: 0,
     fluid: 0,
     ticks: 50,
@@ -76,7 +74,6 @@ export const recipes: Record<
     site: "工房",
     stock: 2,
     souls: 0,
-    held: 0,
     parts: 2,
     fluid: 0,
     ticks: 80,
@@ -86,7 +83,6 @@ export const recipes: Record<
     site: "培養槽",
     stock: 1,
     souls: 1,
-    held: 1,
     parts: 0,
     fluid: 1,
     ticks: 60,
@@ -96,7 +92,6 @@ export const recipes: Record<
     site: "祭壇",
     stock: 4,
     souls: 4,
-    held: 2,
     parts: 1,
     fluid: 1,
     ticks: 100,

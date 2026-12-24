@@ -7,7 +7,7 @@ import {
   type Resource,
 } from "../core/requirements";
 
-export type SupplyRoute = "battle" | "reserve" | "processing";
+export type SupplyRoute = "battle" | "processing";
 export type Travel = (place: Exclude<SupplyRoute, "processing">) => void;
 
 const resources: Record<
@@ -48,29 +48,15 @@ const resources: Record<
     unit: "個",
     source: "里の「餌・釣具の加工」で敵素材から作る",
   },
-  slime: {
-    name: "取り置きスライム",
-    unit: "体",
-    source: "建設モードで畑の取り置き目標を上げて収穫",
-    route: "reserve",
-  },
-  mash: {
-    name: "取り置きマッシュ",
-    unit: "体",
-    source: "マッシュの畑で取り置き目標を上げて収穫",
-    route: "reserve",
-  },
   slimeSoul: {
     name: "スライム魂",
     unit: "個",
-    source: "戦闘で倒れた味方スライムの魂を回収",
-    route: "battle",
+    source: "戦闘で味方のスライムが倒れると自動で獲得",
   },
 };
 
 const routeLabel: Record<SupplyRoute, string> = {
   battle: "戦場へ",
-  reserve: "取り置き設定へ",
   processing: "加工へ",
 };
 
@@ -108,13 +94,6 @@ export function Requirements({
                   : available(s, input.resource)}
                 {unit} / 必要 {input.amount}
                 {unit}
-                {!!input.reserve && (
-                  <>
-                    {" "}
-                    ＋予備{input.reserve}
-                    {unit}
-                  </>
-                )}
               </span>
               {missing > 0 && (
                 <strong>

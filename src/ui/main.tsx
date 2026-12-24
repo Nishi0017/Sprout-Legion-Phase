@@ -1,3 +1,4 @@
+import { enemies } from "../content/enemies";
 import { displayGold } from "../core/gold";
 import { lifetimeTicks } from "../core/allies";
 import { purchasesPaused, recoveryWave } from "../core/recovery";
@@ -23,7 +24,6 @@ import { useEffect, useRef, useState } from "react";
 import { command, initial, rescue, type State, type Tool } from "../core/game";
 import { Staff, Plans } from "./management";
 import {
-  farmJobs,
   economy,
   stepMs,
   gate,
@@ -118,7 +118,7 @@ function hint() {
       : nextBattle(s)
         ? "勝利！ 次の Wave に自動進行します"
         : "最終 Wave 攻略！ 左右で再戦する Wave を選べます";
-  if (farmJobs.every((job) => s.workers.some((w) => w.job === job)))
+  if (s.workers.some((w) => w.job === "farmer"))
     return s.repeat
       ? "自動栽培中　収穫した仲間は順に出撃します"
       : "自動栽培中　戦闘を繰り返すには自動周回を ON に";
@@ -175,7 +175,9 @@ const snapshot = () =>
     s.stock,
     s.drops.length,
     s.cart.load,
-    s.held.length,
+    s.skills,
+    s.stats.produced,
+    s.stats.enemyKills,
     s.souls,
     s.lab,
     s.power,
@@ -183,7 +185,6 @@ const snapshot = () =>
     s.longevity,
     s.collector,
     s.haul,
-    s.plots.map((p) => p.targets),
     s.wave,
     s.best,
     s.units.length,
@@ -239,15 +240,14 @@ function send(action: Parameters<typeof command>[1]) {
 function collectDrops(ids: number[]) {
   if (session.status !== "playing") return;
   let error = "";
-  const sounds = new Set<"soul" | "material">();
+  let collected = false;
   for (const id of ids) {
-    const item = s.drops.find((drop) => drop.id === id);
     error = command(s, { type: "collectDrop", id });
     if (error) break;
-    sounds.add(item?.soul ? "soul" : "material");
+    collected = true;
   }
-  if (sounds.size) {
-    for (const sound of sounds) playSound(sound);
+  if (collected) {
+    playSound("material");
     session.save();
   }
   message = error;
@@ -339,9 +339,9 @@ const scene = new MapScene(
 function App() {
   const balance = useRef<HTMLElement>(null);
   const goldLayer = useRef<HTMLDivElement>(null);
-  const [panel, open] = useState<"staff" | "plan" | "economy" | "save" | null>(
-    null,
-  );
+  const [panel, open] = useState<
+    "staff" | "plan" | "economy" | "skills" | "save" | null
+  >(null);
   const [building, setBuilding] = useState(false);
   const [buildRequest, setBuildRequest] = useState<{
     serial: number;
@@ -441,7 +441,7 @@ function App() {
         <strong ref={balance} title={s.money + " G"}>
           {displayGold(s.money)} G
         </strong>
-        <div>軍団 {s.units.length} 体</div>
+        <div>軍団 {s.units.filter((u) => u.ranch === undefined).length} 体</div>
         <div title="収穫・受け取りからのゲーム内時間。取り置きや離席中も経過します。">
           寿命 {(lifetimeTicks(s) * stepMs) / 1000} 秒
         </div>
@@ -643,7 +643,13 @@ function App() {
               ]
             }
             　
-            <small>
+            <small
+              title={[
+                ...new Set(
+                  s.enemies.map((u) => enemies[u.enemy ?? "sprig"].name),
+                ),
+              ].join("・")}
+            >
               {bossWave(s.wave) ? "ボス " : ""}・{" "}
               {waveDefinition(s.wave).element}属性　門 {s.gateHP}/{gate.hp}
               　移動 {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
@@ -661,7 +667,7 @@ function App() {
         </section>
       </footer>
       <p>
-        戦場の光をクリック・タップで回収　・　ドラッグで移動　・　ピンチ／ホイールで拡大縮小　・　収穫で初出撃
+        戦場の敵素材をタップ・なぞって回収　・　ドラッグで移動　・　ピンチ／ホイールで拡大縮小　・　収穫で初出撃
       </p>
       {panel && (
         <div className="shade" onClick={() => open(null)}>
@@ -680,15 +686,16 @@ function App() {
                   session={session}
                   select={(wave) => send({ type: "away", wave })}
                 />
-              ) : panel === "economy" ? (
+              ) : panel === "economy" || panel === "skills" ? (
                 <Economy
+                  key={panel}
+                  initialTab={panel === "skills" ? "スキルツリー" : "在庫"}
                   s={s}
                   send={send}
                   place={startBuilding}
                   portrait={(kind) => scene.portrait(kind)}
                   go={(place) => {
-                    if (place === "reserve") startBuilding();
-                    else {
+                    if (place === "battle") {
                       open(null);
                       setBuilding(false);
                       setMapCrop(null);
@@ -706,6 +713,7 @@ function App() {
               ) : (
                 <Plans
                   s={s}
+                  showSkills={() => open("skills")}
                   send={send}
                   selectOnMap={(crop) => {
                     open(null);

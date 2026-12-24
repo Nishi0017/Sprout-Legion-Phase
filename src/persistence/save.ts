@@ -1,3 +1,6 @@
+import { enemies, type EnemyKind } from "../content/enemies";
+import { skillIds } from "../content/skills";
+import { plotTask } from "../core/workers";
 import { frontier, maxAllyHP } from "../core/frontier";
 import { lifetimeTicks } from "../core/allies";
 import { goldValue, previousGoldTotal } from "../core/gold";
@@ -47,6 +50,7 @@ const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
 const species = z.enum(Object.keys(fighters) as Species[]);
 const counts = z.record(crop, int);
+const enemy = z.enum(Object.keys(enemies) as EnemyKind[]);
 const fieldPosition = {
   x: z.number().min(0).max(24),
   y: z.number().min(0).max(24),
@@ -56,6 +60,8 @@ const unit = z.object({
   crop: species,
   home: int.optional(),
   expires: int.optional(),
+  enemy: enemy.optional(),
+  ranch: int.optional(),
   hp: int.positive(),
   x: z.number().min(0).max(24),
   y: z.number().min(0).max(24),
@@ -78,6 +84,7 @@ const statsSchema = z.object({
   automationReached: z.boolean().optional(),
   produced: z.partialRecord(species, int),
   kills: z.partialRecord(species, int),
+  enemyKills: z.partialRecord(enemy, int).default({}),
   recent: z
     .array(
       z.object({
@@ -100,6 +107,7 @@ const state = z.object({
   lots: int.min(1).max(economy.maxLots),
   power: int.max(3),
   frontierLevel: int.max(frontier.maxLevel).default(0),
+  skills: z.array(z.enum(skillIds)).default([]),
   army: int.max(3).optional(),
   longevity: int.max(economy.maxLevel).optional(),
   revision: int,
@@ -160,6 +168,8 @@ const state = z.object({
       batch: z
         .object({
           parent: unit.optional(),
+          seeking: z.boolean().optional(),
+          nursery: z.boolean().optional(),
           remaining: int.max(180),
           ready: z
             .array(z.enum(Object.keys(creatures) as (keyof typeof creatures)[]))
@@ -188,7 +198,7 @@ const state = z.object({
     z.object({
       ...moving,
       id: int.positive(),
-      job: z.enum([...Object.keys(jobs), ...specialists] as Job[]),
+      job: z.enum([...Object.keys(jobs), ...specialists, "farmer"] as Job[]),
       route: z.array(int),
       target: int.nullable(),
       work: int,
@@ -222,7 +232,7 @@ const state = z.object({
     .default(defaultRecovery),
   lastCleared: int.default(0),
 });
-export const saveVersion = 4;
+export const saveVersion = 5;
 export type Save = {
   version: typeof saveVersion;
   savedAt: number;
@@ -241,6 +251,7 @@ export function decode(raw: string): Save {
         z.literal(1),
         z.literal(2),
         z.literal(3),
+        z.literal(4),
         z.literal(saveVersion),
       ]),
       savedAt: int,
@@ -248,9 +259,9 @@ export function decode(raw: string): Save {
     })
     .parse(JSON.parse(raw));
   const { loot, stats, army, queue, longevity, ...saved } = data.state;
-  const hasFullStaff = farmJobs.every((job) =>
-    saved.workers.some((worker) => worker.job === job),
-  );
+  const hasFullStaff =
+    saved.workers.some((w) => w.job === "farmer") ||
+    farmJobs.every((job) => saved.workers.some((worker) => worker.job === job));
   const s: State = {
     ...saved,
     longevity: longevity ?? army ?? 0,
@@ -295,8 +306,7 @@ export function decode(raw: string): Save {
         s.lab.left > recipes[s.lab.product].ticks
       : s.lab.left > 0) ||
     (!s.advanced && s.studies.length > 0) ||
-    (s.advanced &&
-      (s.best < villageRules.wave || !s.unlocked.includes("mash"))) ||
+    new Set(s.skills).size !== s.skills.length ||
     s.sites.some((b) => {
       if (!special(b.kind)) return !!b.batch;
       const p = b.batch;
@@ -305,11 +315,12 @@ export function decode(raw: string): Save {
       if (b.kind === "ranch")
         return (
           !!p.fry ||
+          (!!p.nursery && (!p.remaining || !!p.parent)) ||
           (!!p.parent && p.parent.crop !== "mash") ||
           p.ready.length > b.level ||
           p.ready.some((k) => k !== "boar")
         );
-      if (p.parent) return true;
+      if (p.parent || p.nursery || p.seeking) return true;
       if (b.kind === "pond")
         return (
           p.fry > b.level + 1 ||
@@ -340,7 +351,7 @@ export function decode(raw: string): Save {
     layout(structuredClone(s), true) ||
     !s.unlocked.includes("slime") ||
     s.best + 1 < s.wave ||
-    (s.frontierLevel > 0 && (s.best < lastStoryWave || s.lab.era < 3)) ||
+    (s.frontierLevel > 0 && s.lab.era < 3) ||
     s.awayWave > s.best ||
     s.recovery.minimum > recoveryMaximum ||
     allies.some(
@@ -367,8 +378,7 @@ export function decode(raw: string): Save {
         ? !s.studies.includes(w.job) ||
           (w.target !== null &&
             s.sites[w.target - s.plots.length]?.kind !== w.job)
-        : w.target !== null &&
-          (!s.plots[w.target] || s.plots[w.target].stage !== jobs[w.job].stage),
+        : w.target !== null && !plotTask(s, w.job, w.target),
     )
   )
     throw Error("不整合なセーブ");
@@ -382,10 +392,9 @@ export function decode(raw: string): Save {
   const deadline = s.clock + lifetimeTicks(s);
   for (const ally of allies) {
     ally.expires ??= deadline;
-    if (data.version < saveVersion)
-      ally.hp = Math.min(ally.hp, maxAllyHP(s, ally.crop));
+    if (data.version < 4) ally.hp = Math.min(ally.hp, maxAllyHP(s, ally.crop));
   }
-  if (data.version < saveVersion && s.wave > lastStoryWave) {
+  if (data.version < 4 && s.wave > lastStoryWave) {
     const previousHP = legacyEnemyHP(s.wave);
     const currentHP = waveDefinition(s.wave).hp;
     for (const enemy of s.enemies)
@@ -394,6 +403,39 @@ export function decode(raw: string): Save {
         Math.round(currentHP * Math.min(1, enemy.hp / previousHP)),
       );
   }
+  if (data.version < saveVersion) {
+    const previousKills = Object.values(s.stats.kills).reduce(
+      (total, count) => total + count,
+      0,
+    );
+    if (previousKills && !Object.keys(s.stats.enemyKills).length)
+      s.stats.enemyKills.sprig = previousKills;
+    if (
+      s.lab.era === 3 &&
+      s.best >= lastStoryWave &&
+      !s.skills.includes("frontier")
+    )
+      s.skills.push("frontier");
+    for (const w of s.workers) {
+      if (special(w.job) || w.job === "farmer") continue;
+      w.job = "farmer";
+      w.target = null;
+      w.route = [];
+      w.work = 0;
+      w.blocked = "";
+    }
+    if (s.workers.some((w) => w.job === "farmer"))
+      s.stats.automationReached = true;
+    s.units.push(...s.held);
+    s.held = [];
+    for (const plot of s.plots) plot.targets = { slime: 0, mash: 0, thorn: 0 };
+  }
+  // Souls in imported field drops have not yet been credited.
+  s.drops = s.drops.filter((item) => {
+    if (!item.soul) return true;
+    s.souls[item.soul]++;
+    return false;
+  });
   // The old final victory is a manual entry point to Chapter 3.
   if (
     s.result === "won" &&

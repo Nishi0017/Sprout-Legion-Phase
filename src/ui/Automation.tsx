@@ -1,4 +1,4 @@
-import { farmJobs, jobs, waveLabel } from "../content/rules";
+import { waveLabel } from "../content/rules";
 import type { State, command } from "../core/game";
 import {
   purchasesPaused,
@@ -22,30 +22,20 @@ export function Automation({
   s: State;
   send: (action: Parameters<typeof command>[1]) => void;
 }) {
-  const staffed = farmJobs.map((job) => s.workers.some((w) => w.job === job));
-  const count = staffed.filter(Boolean).length;
+  const count = s.workers.filter((w) => w.job === "farmer").length;
   const { mode, minimum } = s.recovery;
   const automatic = mode === "fallback" || mode === "retry";
   const target = recoveryWave(s);
   return (
-    <div className="economy-card" data-automated={count === farmJobs.length}>
-      <h3>
-        農場の自動化 {count}/{farmJobs.length}
-      </h3>
-      <ul className="farm-automation" aria-label="係の配置状況">
-        {farmJobs.map((job, index) => (
-          <li key={job} data-staffed={staffed[index]}>
-            {jobs[job].name}{" "}
-            <small>
-              {staffed[index]
-                ? job === "plant" && purchasesPaused(s)
-                  ? "購入停止中"
-                  : "雇用済み"
-                : "手動"}
-            </small>
-          </li>
-        ))}
-      </ul>
+    <div className="economy-card" data-automated={count > 0}>
+      <h3>畑の管理人 {count}人</h3>
+      <p>
+        {purchasesPaused(s)
+          ? "種の購入停止中。水やりと収穫は続けます。"
+          : count
+            ? "種まき・水やり・収穫を順に行います。"
+            : "畑の管理人を雇うと農作業を任せられます。"}
+      </p>
       <details className="battle-recovery">
         <summary>敗北後の復帰設定</summary>
         <label>

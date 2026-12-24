@@ -64,6 +64,7 @@ export const jobs = {
   water: { name: "水やり係", cost: 40, stage: "seed" },
   harvest: { name: "収穫係", cost: 50, stage: "ready" },
 } as const;
+export const farmManager = { name: "畑の管理人", cost: 40 };
 export const farmJobs = Object.keys(jobs) as (keyof typeof jobs)[];
 export const housing = {
   beds: 3,

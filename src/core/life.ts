@@ -45,7 +45,6 @@ export function recipeInputs(k: Life): Requirement[] {
   const inputs: Requirement[] = [
     { resource: "stock", amount: r.stock },
     { resource: "slimeSoul", amount: r.souls },
-    { resource: "slime", amount: r.held, reserve: 1 },
     { resource: "parts", amount: r.parts },
     { resource: "fluid", amount: r.fluid },
   ];
@@ -56,11 +55,8 @@ export function recipeBlock(s: State, k: Life) {
   if (!s.advanced) return "里への昇格が必要です";
   if (s.lab.era < recipes[k].era) return "未解放";
   if (s.lab.product) return "設備使用中";
-  const missing = recipeInputs(k).filter((input) => missingAmount(s, input));
-  if (missing.some(({ resource }) => resource !== "slime"))
+  if (recipeInputs(k).some((input) => missingAmount(s, input)))
     return "倉庫素材・加工品・スライム魂を確認してください";
-  if (missing.length)
-    return "取り置きスライムを消費分より1体多く確保してください";
   return "";
 }
 export function dispatchBlock(s: State) {
@@ -101,9 +97,6 @@ export function operate(s: State, k: LabAction["task"]) {
     const r = recipes[k];
     const error = recipeBlock(s, k);
     if (error) return error;
-    const held = s.held.filter((u) => u.crop === "slime");
-    const used = held.slice(0, r.held);
-    s.held = s.held.filter((u) => !used.includes(u));
     s.stock -= r.stock;
     l.parts -= r.parts;
     l.fluid -= r.fluid;

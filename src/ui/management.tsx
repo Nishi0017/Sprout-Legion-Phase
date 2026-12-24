@@ -2,20 +2,11 @@ import { Automation } from "./Automation";
 import { guidance } from "../core/tutorial";
 import { beds, buildCost, residents } from "../core/estate";
 import { useState } from "react";
-import {
-  methods,
-  special,
-  jobs,
-  crops,
-  housing,
-  economy,
-  type Crop,
-} from "../content/rules";
-import { hireCost } from "../core/workers";
+import { special, crops, economy, type Crop } from "../content/rules";
+import { hireCost, jobName } from "../core/workers";
 import { displayGold } from "../core/gold";
 import type { State, Job, command } from "../core/game";
 
-const title = (job: Job) => (special(job) ? methods[job].job : jobs[job].name);
 type Props = { s: State; send: (a: Parameters<typeof command>[1]) => void };
 export function Staff({
   s,
@@ -36,31 +27,28 @@ export function Staff({
         </div>
       )}
       {guidance(s)?.target === "staff" && (
-        <p className="lesson">
-          種まき係に畑を任せよう。水やりと収穫は引き続き自分でできます。
-        </p>
+        <p className="lesson">畑の管理人に種まき・水やり・収穫を任せよう。</p>
       )}
       {s.tutorial === "done" && s.workers.length === 1 && (
         <p className="lesson">
-          初勝利・雇用達成！
-          次は「栽培設定」で作物を研究し、「経営」で農場を広げよう。
+          初勝利・雇用達成！ 次は「経営」のスキルツリーで生産の枝を広げよう。
         </p>
       )}
       <Automation s={s} send={send} />
-      {([...Object.keys(jobs), ...s.studies] as Job[]).map((job) => (
+      {(["farmer", ...s.studies] as Job[]).map((job) => (
         <div className="row" key={job}>
           <span>
-            {title(job)}{" "}
+            {jobName(job)}{" "}
             <small>× {s.workers.filter((w) => w.job === job).length}</small>
           </span>
           <button
             disabled={residents(s) >= beds(s)}
             className={
-              job === "plant" && guidance(s)?.target === "staff"
+              job === "farmer" && guidance(s)?.target === "staff"
                 ? "suggest"
                 : undefined
             }
-            aria-label={title(job) + "を雇用"}
+            aria-label={jobName(job) + "を雇用"}
             onClick={() => send({ type: "hire", job })}
           >
             雇用 {displayGold(hireCost(s, job))} G
@@ -91,7 +79,7 @@ export function Staff({
       {s.workers.map((w) => (
         <div className="row" key={w.id}>
           <span>
-            {title(w.job)}
+            {jobName(w.job)}
             <br />
             <small>
               {w.blocked ||
@@ -107,7 +95,7 @@ export function Staff({
             </small>
           </span>
           <button
-            aria-label={title(w.job) + "を解雇"}
+            aria-label={jobName(w.job) + "を解雇"}
             onClick={() => send({ type: "fire", id: w.id })}
           >
             解雇
@@ -121,11 +109,12 @@ export function Plans({
   s,
   send,
   selectOnMap,
-}: Props & { selectOnMap: (crop: Crop) => void }) {
+  showSkills,
+}: Props & { selectOnMap: (crop: Crop) => void; showSkills: () => void }) {
   const [kind, select] = useState<Crop>("slime");
   return (
     <>
-      <h2>研究と栽培指定</h2>
+      <h2>栽培指定</h2>
       {(Object.keys(crops) as Crop[]).map((k) => {
         const def = crops[k],
           known = s.unlocked.includes(k);
@@ -142,17 +131,13 @@ export function Plans({
               aria-label={def.name + (known ? "を選択" : "を研究")}
               aria-pressed={known && kind === k}
               onClick={() => {
-                if (!known) send({ type: "research", crop: k });
+                if (!known) showSkills();
                 if (s.unlocked.includes(k)) {
                   select(k);
                 }
               }}
             >
-              {known
-                ? kind === k
-                  ? "選択中"
-                  : "選択"
-                : "研究 " + def.research + " G"}
+              {known ? (kind === k ? "選択中" : "選択") : "スキルツリーへ"}
             </button>
           </div>
         );

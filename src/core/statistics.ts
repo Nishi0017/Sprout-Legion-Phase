@@ -1,5 +1,6 @@
 import { goldValue, type GoldInput } from "./gold";
 import { stepMs, type Species } from "../content/rules";
+import type { EnemyKind } from "../content/enemies";
 import type { State } from "./game";
 
 export const incomeKinds = ["bounty", "bonus", "sale"] as const;
@@ -31,6 +32,7 @@ export type Statistics = {
   automationReached: boolean;
   produced: Partial<Record<Species, number>>;
   kills: Partial<Record<Species, number>>;
+  enemyKills: Partial<Record<EnemyKind, number>>;
   recent: Activity[];
 };
 
@@ -52,6 +54,7 @@ export function statistics(startedAt: number | null = null): Statistics {
     automationReached: false,
     produced: {},
     kills: {},
+    enemyKills: {},
     recent: [],
   };
 }
@@ -102,9 +105,14 @@ export function recordProduction(s: State, species: Species, amount = 1) {
   current(s).produced += amount;
 }
 
-export function recordKill(s: State, species: Species) {
+export function recordKill(
+  s: State,
+  species: Species,
+  enemy: EnemyKind = "sprig",
+) {
   discover(s, species, true);
   s.stats.kills[species] = (s.stats.kills[species] ?? 0) + 1;
+  s.stats.enemyKills[enemy] = (s.stats.enemyKills[enemy] ?? 0) + 1;
   current(s).kills++;
 }
 

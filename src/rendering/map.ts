@@ -1,3 +1,4 @@
+import { combatValue, enemies } from "../content/enemies";
 import { maxAllyHP } from "../core/frontier";
 import { FarmMotion } from "./farmMotion";
 import { landscapeAge, landscapeTheme } from "./landscape";
@@ -16,7 +17,8 @@ import {
 } from "../content/rules";
 import { tick, type State, type Tool, type Unit } from "../core/game";
 import { cartDuration, point as coordinates } from "../core/estate";
-import { duration } from "../core/workers";
+import { duration, plotTask } from "../core/workers";
+import { special } from "../content/rules";
 import { artwork, buildingTexture, pixel } from "./art";
 
 type ConstructionView = {
@@ -653,11 +655,15 @@ export class MapScene extends Phaser.Scene {
       const bob = reducedMotion
         ? 0
         : Math.sin(time / (w.work ? 72 : w.progress ? 88 : 310) + w.id);
+      const task =
+        w.target !== null && !special(w.job)
+          ? plotTask(s, w.job, w.target)
+          : undefined;
       const dx = w.job === "water" ? -4 : w.job === "plant" ? 4 : 0;
       shadow.fillEllipse(x + dx, y + 11, 15, 4);
       image(
         "worker" + w.id,
-        w.job,
+        w.job === "farmer" ? "harvest" : w.job,
         x + dx,
         y + bob * (w.work ? 4 : w.progress ? 2 : 1),
       );
@@ -671,7 +677,8 @@ export class MapScene extends Phaser.Scene {
           plant: 0xffed88,
           water: 0x5ee6ff,
           harvest: 0xff8966,
-        }[w.job];
+          farmer: 0xffdb84,
+        }[task ?? w.job];
         g.lineStyle(2, color).strokeRect(tx * 32 + 2, ty * 32 + 2, 28, 28);
         if (w.work) {
           const targetX = pixel(tx),
@@ -687,7 +694,7 @@ export class MapScene extends Phaser.Scene {
           );
           g.fillStyle(color).fillRect(toolX - 2, toolY - 2, 5, 3);
           const phase = reducedMotion ? 1 : Math.floor(time / 90) % 4;
-          if (w.job === "water" || w.job === "pond" || w.job === "pier") {
+          if (task === "water" || w.job === "pond" || w.job === "pier") {
             g.fillStyle(0x91e9ef, 0.85)
               .fillRect(targetX - 4, targetY - 6 + phase, 2, 3)
               .fillRect(targetX + 4, targetY - 2 + phase, 2, 2);
@@ -720,21 +727,23 @@ export class MapScene extends Phaser.Scene {
     }
     if (cart.load) g.fillStyle(0xffce4d).fillRect(cx - 6, cy - 9, 12, 9);
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
-    const draw = (u: Unit, i: number, ally: boolean) => {
+    const draw = (u: Unit, ally: boolean) => {
+      const lane = u.id % 25;
       const before = this.last.get(u.id) ?? [u.x, u.y];
       const lerp = (from: number, to: number) =>
         pixel(from + ((to - from) * this.timer) / stepMs);
+      const progress = Math.min(1, Math.max(0, (u.x - gate.x) / 2));
       const x = Math.round(
-        lerp(before[0], u.x) +
-          (ally && u.x >= gate.x ? -(Math.floor(i / 5) % 5) * 17 : 0),
+        lerp(before[0], u.x) -
+          (ally ? Math.floor(lane / 5) * 17 * progress : 0),
       );
       const y = Math.round(
         lerp(before[1], u.y) +
           (ally
             ? Math.min(1, Math.max(0, (u.x - 7) / 0.85))
             : Math.max(0, 1 - (u.x - gate.x) / 7)) *
-            [0, -25, 25, -50, 50][i % 5] +
-          (reducedMotion ? 0 : Math.sin(time / 116 + i) * 2),
+            [0, -25, 25, -50, 50][lane % 5] +
+          (reducedMotion ? 0 : Math.sin(time / 116 + lane) * 2),
       );
       const { shift, flash } = this.effects.pose(u.id, time);
       const harvest =
@@ -761,7 +770,7 @@ export class MapScene extends Phaser.Scene {
         );
       const sprite = image(
         String(u.id),
-        ally ? u.crop : "enemy",
+        ally ? u.crop : (u.enemy ?? "sprig"),
         x + shift,
         y - hop,
       );
@@ -773,7 +782,12 @@ export class MapScene extends Phaser.Scene {
           .lineBetween(x + shift + 1, y - 9, x + shift + 6, y - 5);
       }
       const boss = !ally && bossWave(s.wave);
-      const maxHP = ally ? maxAllyHP(s, u.crop) : waveDefinition(s.wave).hp;
+      const maxHP = ally
+        ? maxAllyHP(s, u.crop)
+        : combatValue(
+            waveDefinition(s.wave).hp,
+            enemies[u.enemy ?? "sprig"].hp,
+          );
       if (u.hp < maxHP || boss)
         bar(
           x + shift,
@@ -783,22 +797,20 @@ export class MapScene extends Phaser.Scene {
         );
     };
     const shown = Math.min(s.units.length, renderedAllyLimit);
-    for (let i = 0; i < shown; i++)
-      draw(s.units[Math.floor((i * s.units.length) / shown)], i, true);
-    s.enemies.forEach((u, i) => draw(u, i, false));
+    for (let i = 0; i < shown; i++) draw(s.units[i], true);
+    s.enemies.forEach((u) => draw(u, false));
     const drops = this.groundDrops.clear();
     for (const item of s.drops) {
       const x = pixel(item.x),
         y = pixel(item.y);
       const left = item.expires - s.clock;
-      const color = item.soul ? 0x79efff : 0xffd36f;
+      const color = 0xffd36f;
       drops.fillStyle(0x302c43, 0.8).fillCircle(x, y, 5);
       drops.fillStyle(
         color,
         left <= 50 && Math.floor(s.clock / 3) % 2 ? 0.45 : 1,
       );
-      if (item.soul) drops.fillTriangle(x, y - 4, x - 3, y + 2, x + 3, y + 2);
-      else drops.fillRect(x - 3, y - 3, 6, 6);
+      drops.fillRect(x - 3, y - 3, 6, 6);
       drops.fillRect(
         x - 4,
         y + 6,

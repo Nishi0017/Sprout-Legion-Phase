@@ -14,6 +14,7 @@ export function WaveTrack({
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
 }) {
+  const hasArmy = s.units.some((u) => u.ranch === undefined);
   const fighting = s.result === "fight";
   const start = Math.floor((s.wave - 1) / chapterSize) * chapterSize + 1;
   const pending = s.result === "won" ? nextBattle(s) : null;
@@ -74,12 +75,12 @@ export function WaveTrack({
       ) : (
         <button
           className={
-            !fighting && s.preparing && s.units.length ? "suggest" : undefined
+            !fighting && s.preparing && hasArmy ? "suggest" : undefined
           }
           disabled={
             fighting ||
             full(s, s.wave) ||
-            ((s.preparing || s.result === "lost") && !s.units.length)
+            ((s.preparing || s.result === "lost") && !hasArmy)
           }
           onClick={() => send({ type: "wave", wave: s.wave })}
         >

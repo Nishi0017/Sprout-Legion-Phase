@@ -44,12 +44,13 @@ function campaign(push = false) {
     if (i % 20 === 0) {
       if (s.best) {
         if (!beds(s)) command(s, { type: "build", kind: "house", tile: 33 });
-        for (const job of farmJobs)
-          if (!s.workers.some((w) => w.job === job)) {
-            if (!command(s, { type: "hire", job })) mark("firstHire");
-            break;
-          }
-        if (s.workers.length === 3) mark("automation");
+        if (
+          !s.workers.some((w) => w.job === "farmer") &&
+          !command(s, { type: "hire", job: "farmer" })
+        ) {
+          mark("firstHire");
+          mark("automation");
+        }
       }
       if (i % 150 === 0 || i % 150 === 10) {
         if (s.stock >= 22 && !s.lab.auto) doAction(s, { type: "sell" });
@@ -83,7 +84,7 @@ function campaign(push = false) {
         !full(s, 3)
       )
         doAction(s, { type: "wave", wave: 3 });
-      if (s.best >= 3 && s.workers.length >= 3 && !s.advanced) {
+      if (!s.advanced && s.workers.some((w) => w.job === "farmer")) {
         if (!s.unlocked.includes("mash"))
           command(s, { type: "research", crop: "mash" });
         if (!command(s, { type: "advance" })) mark("village");
@@ -129,7 +130,7 @@ function campaign(push = false) {
       if (s.unlocked.includes("thorn") && s.plots[1].plan !== "thorn")
         doAction(s, { type: "planBeds", crop: "thorn", indices: [1] });
       for (const job of farmJobs)
-        if (!s.workers.some((w) => w.job === job))
+        if (!s.workers.some((w) => w.job === "farmer"))
           for (const [index, p] of s.plots.entries()) {
             const stage = { plant: "empty", water: "seed", harvest: "ready" }[
               job

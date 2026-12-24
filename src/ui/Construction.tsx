@@ -1,14 +1,7 @@
 import { useLayoutEffect, useState } from "react";
-import {
-  buildings,
-  crops,
-  economy,
-  special,
-  type Building,
-} from "../content/rules";
+import { buildings, economy, special, type Building } from "../content/rules";
 import {
   buildCost,
-  holdLimit,
   placementError,
   price,
   type Placement,
@@ -39,8 +32,6 @@ export function Construction({
   );
   const [feedback, setFeedback] = useState("");
   const site = state.sites.find((b) => b.tile === tile);
-  const index = state.plots.findIndex((p) => p.tile === tile);
-  const plot = state.plots[index];
   const source = tool && "source" in tool ? tool.source : null;
   const moving = state.sites.find((b) => b.tile === source);
   const kind = tool && "kind" in tool ? tool.kind : moving?.kind;
@@ -205,49 +196,6 @@ export function Construction({
           ) : null}
         </div>
       </div>
-      {plot && !tool && (
-        <div
-          className="construction-reserve"
-          role="group"
-          aria-label="畑の取り置き目標"
-        >
-          <b>畑 {index + 1} の取り置き目標</b>
-          {state.unlocked.map((crop) => (
-            <div className="row" key={crop}>
-              <span>
-                {crops[crop].name}　
-                {
-                  state.held.filter((u) => u.home === tile && u.crop === crop)
-                    .length
-                }{" "}
-                / {plot.targets[crop]}
-              </span>
-              <div className="construction-buttons">
-                {[-1, 1].map((delta) => {
-                  const count = plot.targets[crop] + delta;
-                  return (
-                    <button
-                      key={delta}
-                      aria-label={
-                        crops[crop].name +
-                        (delta === 1
-                          ? "の取り置きを増やす"
-                          : "の取り置きを減らす")
-                      }
-                      disabled={count < 0 || count > holdLimit(state)}
-                      onClick={() =>
-                        send({ type: "reserve", index, crop, count })
-                      }
-                    >
-                      {delta === 1 ? "＋" : "−"}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
