@@ -1,4 +1,5 @@
-import { waveLabel } from "../content/rules";
+import { displayGold } from "../core/gold";
+import { lastStoryWave, waveLabel } from "../content/rules";
 import { decode, key } from "../persistence/save";
 import type { Session } from "../persistence/session";
 import { useState } from "react";
@@ -38,7 +39,7 @@ function Import({ session }: { session: Session }) {
             if (
               confirm(
                 "所持金 " +
-                  snapshot.state.money +
+                  displayGold(snapshot.state.money) +
                   " G、最高Wave " +
                   (snapshot.state.best
                     ? waveLabel(snapshot.state.best)
@@ -103,6 +104,17 @@ export function SavePanel({
   select: (wave: number) => void;
 }) {
   const s = session.game;
+  const [chosenWave, chooseWave] = useState("");
+  const n = Number(chosenWave);
+  const validWave =
+    /^\d+$/.test(chosenWave) && Number.isSafeInteger(n) && n > 0 && n <= s.best;
+  const availableWaves = new Set(
+    Array.from({ length: Math.min(lastStoryWave, s.best) }, (_, i) => i + 1),
+  );
+  if (s.best > lastStoryWave)
+    for (let i = Math.max(lastStoryWave + 1, s.best - 9); i <= s.best; i++)
+      availableWaves.add(i);
+  if (s.awayWave > 0) availableWaves.add(s.awayWave);
   return (
     <>
       <h2>保存と遊び方</h2>
@@ -122,13 +134,33 @@ export function SavePanel({
           >
             <option value={-1}>最後の攻略済みWave</option>
             <option value={0}>農場のみ</option>
-            {Array.from({ length: s.best }, (_, i) => (
-              <option key={i} value={i + 1}>
-                Wave {waveLabel(i + 1)}
-              </option>
-            ))}
+            {[...availableWaves]
+              .sort((a, b) => a - b)
+              .map((wave) => (
+                <option key={wave} value={wave}>
+                  Wave {waveLabel(wave)}
+                </option>
+              ))}
           </select>
         </label>
+        {s.best > lastStoryWave && (
+          <>
+            <label>
+              攻略済みの通算Wave番号
+              <input
+                inputMode="numeric"
+                value={chosenWave}
+                onChange={(e) => chooseWave(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && validWave) select(n);
+                }}
+              />
+            </label>
+            <button disabled={!validWave} onClick={() => select(n)}>
+              このWaveを離席中に周回
+            </button>
+          </>
+        )}
         <small>
           最大24時間の50％を反映。敗北後は復帰設定と離席中のWaveが一致する場合に再出撃します。
         </small>

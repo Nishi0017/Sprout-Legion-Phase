@@ -1,3 +1,4 @@
+import { displayGold, goldValue } from "../core/gold";
 import { fighters, waveLabel } from "../content/rules";
 import { initial, type State } from "../core/game";
 import { key, backup, encode, decode, type Save } from "./save";
@@ -112,8 +113,8 @@ export class Session {
         " ・ 有効 " +
         Math.floor(result.steps / 10) +
         "秒　資金 " +
-        (result.gold >= 0 ? "+" : "") +
-        result.gold +
+        (goldValue(result.gold) >= 0n ? "+" : "") +
+        displayGold(result.gold) +
         " G　素材 ＋" +
         result.materials +
         "　戦死 " +

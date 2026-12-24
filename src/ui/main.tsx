@@ -1,3 +1,4 @@
+import { displayGold } from "../core/gold";
 import { purchasesPaused, recoveryWave } from "../core/recovery";
 import {
   commandMilestone,
@@ -14,7 +15,7 @@ import { Economy } from "./Economy";
 import { active, beds, residents } from "../core/estate";
 import { full, nextBattle } from "../core/game";
 import { WaveTrack } from "./WaveTrack";
-import { bossWave, waveLabel, elements, waves } from "../content/rules";
+import { bossWave, waveLabel, waveDefinition } from "../content/rules";
 import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
@@ -174,6 +175,7 @@ const snapshot = () =>
     s.souls,
     s.lab,
     s.power,
+    s.frontierLevel,
     s.army,
     s.collector,
     s.haul,
@@ -413,7 +415,9 @@ function App() {
         <h1>
           <i>◆</i> Sprout Legion
         </h1>
-        <strong ref={balance}>{s.money} G</strong>
+        <strong ref={balance} title={s.money + " G"}>
+          {displayGold(s.money)} G
+        </strong>
         <div>
           軍団 {s.units.length}/{active(s)}
         </div>
@@ -614,16 +618,16 @@ function App() {
             }
             　
             <small>
-              {bossWave(s.wave) ? "ボス " : ""}・ {elements[s.wave - 1]}属性　門{" "}
-              {s.gateHP}/{gate.hp}　移動{" "}
-              {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
+              {bossWave(s.wave) ? "ボス " : ""}・{" "}
+              {waveDefinition(s.wave).element}属性　門 {s.gateHP}/{gate.hp}
+              　移動 {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
               {s.enemies.length}
             </small>
           </h2>
           {boss && (
             <label className="boss-health">
-              ボス HP {boss.hp}/{waves[s.wave - 1].hp}
-              <progress value={boss.hp} max={waves[s.wave - 1].hp} />
+              ボス HP {boss.hp}/{waveDefinition(s.wave).hp}
+              <progress value={boss.hp} max={waveDefinition(s.wave).hp} />
             </label>
           )}
           <WaveTrack s={s} send={send} />

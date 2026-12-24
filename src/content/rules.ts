@@ -67,7 +67,7 @@ export const farmJobs = Object.keys(jobs) as (keyof typeof jobs)[];
 export const housing = {
   beds: 3,
   door: 41,
-  rate: 1.2,
+  rate: { numerator: 6n, denominator: 5n },
   workTicks: 9,
   roadTicks: 3,
   grassTicks: 6,
@@ -251,3 +251,39 @@ waves.push(
   ),
 );
 elements.push("水", "草", "火", "水", "草", "火", "水", "草", "火", "水");
+
+export const lastStoryWave = waves.length;
+export const maxWave = Number.MAX_SAFE_INTEGER;
+
+type Wave = {
+  count: number;
+  hp: number;
+  damage: number;
+  element: string;
+  bounty: number | string;
+  bonus: number | string;
+};
+
+const storyWaves: Wave[] = waves.map((wave, i) => ({
+  ...wave,
+  element: elements[i],
+}));
+let cachedWave: { number: number; definition: Wave } | undefined;
+
+export function waveDefinition(wave: number): Wave {
+  if (wave <= lastStoryWave) return storyWaves[wave - 1];
+  if (cachedWave?.number === wave) return cachedWave.definition;
+  const beyond = wave - lastStoryWave;
+  const chapterGrowth = BigInt(Math.floor((beyond - 1) / chapterSize) + 1);
+  const factor = 1n + chapterGrowth ** 6n;
+  const base = storyWaves[chapterSize + ((wave - 1) % chapterSize)];
+  const definition = {
+    ...base,
+    hp: base.hp + Math.floor(Math.sqrt(beyond) * (bossWave(wave) ? 48 : 20)),
+    damage: base.damage + 2 * Math.floor(Math.log2(1 + beyond)),
+    bounty: (BigInt(base.bounty) * factor).toString(),
+    bonus: (BigInt(base.bonus) * factor).toString(),
+  };
+  cachedWave = { number: wave, definition };
+  return definition;
+}

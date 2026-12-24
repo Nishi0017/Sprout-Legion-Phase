@@ -1,7 +1,15 @@
 import { labRules, research as eraResearch } from "../src/content/life";
 import { it, expect } from "vitest";
 import { initial, tick, command, rescue, type State } from "../src/core/game";
-import { farm, slime, gate, waves } from "../src/content/rules";
+import {
+  farm,
+  slime,
+  gate,
+  waves,
+  fighters,
+  maxWave,
+  waveDefinition,
+} from "../src/content/rules";
 function run(s: State, n: number) {
   for (let i = 0; i < n; i++) tick(s);
 }
@@ -1320,4 +1328,120 @@ it("農場3職種の達成は一度だけ記録し、旧セーブの配置も移
   );
   expect(command(s, { type: "fire", id: s.workers[0].id })).toBe("");
   expect(decode(encode(s, 0)).state.stats.automationReached).toBe(true);
+});
+
+it("1000桁の資金から種代1 Gを払い、累計と旧セーブの数字を保存する", () => {
+  const s = initial();
+  const amount = 10n ** 999n;
+  s.money = amount.toString();
+  s.stats.income.bounty = s.money;
+  expect(command(s, { type: "plant", index: 0 })).toBe("");
+  expect(s.money).toBe((amount - 1n).toString());
+  expect(s.stats.expense.seed).toBe("1");
+  const restored = decode(encode(s, 0));
+  expect(restored.state.money).toBe(s.money);
+  expect(restored.state.stats.income.bounty).toBe(amount.toString());
+  const historical = JSON.parse(encode(s, 0));
+  historical.state.stats.income.bounty = "1.234e+24";
+  expect(decode(JSON.stringify(historical)).state.stats.income.bounty).toBe(
+    "1234000000000000000000000",
+  );
+  historical.state.stats.income.bounty = "1e1000000000";
+  expect(() => decode(JSON.stringify(historical))).toThrow();
+});
+
+it("旧セーブの第2章勝利から第3章へ進み、初攻略と次Waveを保存する", () => {
+  const s = initial();
+  s.best = 20;
+  s.wave = 20;
+  s.money = "10000";
+  s.army = 2;
+  s.power = 3;
+  s.result = "won";
+  const legacy = JSON.parse(encode(s, 0));
+  delete legacy.state.frontierLevel;
+  const migrated = decode(JSON.stringify(legacy)).state;
+  expect(migrated.frontierLevel).toBe(0);
+  expect(migrated.restart).toBe(0);
+  expect(command(migrated, { type: "selectWave", wave: 21 })).toBe("");
+  const definition = waveDefinition(21);
+  expect(definition.count).toBe(5);
+  expect(waveDefinition(30).count).toBe(1);
+  expect(waveDefinition(40).hp).toBeGreaterThan(waveDefinition(30).hp);
+  expect(waveDefinition(maxWave).count).toBeLessThanOrEqual(economy.buffer);
+  expect(command(s, { type: "wave", wave: 22 })).toBeTruthy();
+  for (let i = 0; i < 20; i++) {
+    const crop = i < 6 ? "turtle" : "koi";
+    s.units.push({
+      id: s.nextId++,
+      crop,
+      x: 8,
+      y: 4,
+      hp: fighters[crop].hp,
+      cool: 0,
+      hit: 0,
+    });
+  }
+  expect(command(s, { type: "wave", wave: 21 })).toBe("");
+  const copy = decode(encode(s, 0)).state;
+  finishBattle(copy, 1500);
+  expect([copy.result, copy.best]).toEqual(["won", 21]);
+  expect(BigInt(copy.money)).toBe(
+    10000n + BigInt(definition.bounty) * 5n + BigInt(definition.bonus),
+  );
+  run(copy, 25);
+  expect([copy.result, copy.wave]).toEqual(["fight", 22]);
+  expect(decode(encode(copy, 0)).state).toEqual(copy);
+});
+
+it("大きなWaveの離席報酬を一度だけ加算し、未攻略のWaveへ進めない", () => {
+  const s = initial();
+  s.best = 100000;
+  s.wave = s.best;
+  s.money = (10n ** 100n).toString();
+  const u = {
+    id: s.nextId++,
+    crop: "koi" as const,
+    x: 14,
+    y: 4,
+    hp: 22,
+    cool: 0,
+    hit: 0,
+  };
+  s.units.push(u);
+  expect(command(s, { type: "wave", wave: s.wave })).toBe("");
+  expect(command(s, { type: "away", wave: s.wave })).toBe("");
+  s.enemies[0].hp = 1;
+  s.enemies[0].cool = 4;
+  const original = s.money;
+  const result = resume(decode(encode(s, 0)), 200);
+  const reward = String(waveDefinition(100000).bounty);
+  expect(result.gold).toBe(reward);
+  expect(result.save.state.money).toBe(
+    (BigInt(original) + BigInt(reward)).toString(),
+  );
+  const copy = decode(encode(result.save.state, 200));
+  expect(resume(copy, 200).gold).toBe(0);
+  expect(copy.state.best).toBe(100000);
+  expect(copy.state.stats.income.bonus).toBe("0");
+});
+
+it("継続軍団研究は条件と費用を検証し、既存と新規の仲間に反映する", () => {
+  const s = labGame();
+  s.money = "100000";
+  Object.assign(s.lab, { scientist: true, era: 3, points: 10 });
+  expect(command(s, { type: "frontierStudy" })).toContain("第2章");
+  s.best = 20;
+  s.plots[0].stage = "ready";
+  expect(harvest(s)).toBe("");
+  s.units[0].hp -= 2;
+  expect(command(s, { type: "frontierStudy" })).toBe("");
+  expect(command(s, { type: "frontierStudy" })).toBe("");
+  expect(command(s, { type: "frontierStudy" })).toContain("ポイント");
+  expect(s.stats.expense.research).toBe("34000");
+  expect(s.units[0].hp).toBe(slime.hp + 2);
+  s.plots[1].stage = "ready";
+  expect(harvest(s, 1)).toBe("");
+  expect(s.units[1].hp).toBe(slime.hp + 4);
+  expect(decode(encode(s, 0)).state.frontierLevel).toBe(2);
 });

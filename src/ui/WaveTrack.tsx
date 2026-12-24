@@ -3,7 +3,7 @@ import {
   chapterSize,
   stepMs,
   waveLabel,
-  waves,
+  maxWave,
 } from "../content/rules";
 import { full, nextBattle, type command, type State } from "../core/game";
 
@@ -35,7 +35,7 @@ export function WaveTrack({
           <div className="waveLabel">Wave {waveLabel(s.wave)}</div>
           <ol className="waveDots" aria-label="章内の進行">
             {Array.from(
-              { length: Math.min(chapterSize, waves.length - start + 1) },
+              { length: Math.min(chapterSize, maxWave - start + 1) },
               (_, i) => {
                 const wave = start + i;
                 return (
@@ -56,7 +56,7 @@ export function WaveTrack({
         <button
           type="button"
           aria-label="次のWave"
-          disabled={fighting || s.wave >= Math.min(waves.length, s.best + 1)}
+          disabled={fighting || s.wave >= Math.min(maxWave, s.best + 1)}
           onClick={() => move(1)}
         >
           ›

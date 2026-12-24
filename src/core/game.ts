@@ -1,3 +1,4 @@
+import { maxAllyHP, studyFrontier } from "./frontier";
 import {
   defaultRecovery,
   recoveryModes,
@@ -38,8 +39,8 @@ import {
   dispatch,
   type Management,
 } from "./estate";
-import { economy, elements, affinity, multiplier } from "../content/rules";
-import Decimal from "break_eternity.js";
+import { economy, affinity, multiplier } from "../content/rules";
+import { displayGold, goldAmount, goldValue, type Gold } from "./gold";
 import {
   plots,
   farm,
@@ -50,7 +51,8 @@ import {
   obstacles,
   type Crop,
   foe,
-  waves,
+  waveDefinition,
+  maxWave,
   waveDelay,
   gate,
 } from "../content/rules";
@@ -61,6 +63,7 @@ type Action =
   | { type: "skipGuide" }
   | { type: "readDiscovery"; species: Species }
   | { type: "stopFollow" }
+  | { type: "frontierStudy" }
   | LabAction
   | VillageAction
   | { type: "away"; wave: number }
@@ -91,6 +94,7 @@ export type State = ReturnType<typeof village> &
     tutorial: Tutorial;
     awayWave: number;
     recovery: RecoveryPolicy;
+    frontierLevel: number;
     lastCleared: number;
     money: string;
     stats: Statistics;
@@ -120,6 +124,7 @@ export function initial(): State {
     tutorial: "intro",
     awayWave: -1,
     recovery: { ...defaultRecovery },
+    frontierLevel: 0,
     lastCleared: 0,
     money: String(farm.gold),
     stats: statistics(),
@@ -145,7 +150,7 @@ export function initial(): State {
 }
 export function rescue(s: State) {
   return (
-    new Decimal(s.money).lt(farm.price) &&
+    goldValue(s.money) < farm.price &&
     !s.held.length &&
     !s.stock &&
     !groundMaterials(s) &&
@@ -159,10 +164,10 @@ function unit(s: State, x: number, y: number, hp: number): Unit {
   return { crop: "slime", id: s.nextId++, x, y, hp, cool: 0, hit: 0 };
 }
 export function full(s: State, w: number) {
-  return groundMaterials(s) + waves[w - 1].count > economy.buffer;
+  return groundMaterials(s) + waveDefinition(w).count > economy.buffer;
 }
 export function nextBattle(s: State) {
-  return s.repeat ? s.wave : s.wave < waves.length ? s.wave + 1 : null;
+  return s.repeat ? s.wave : s.wave < maxWave ? s.wave + 1 : null;
 }
 function begin(s: State, w: number) {
   if (full(s, w))
@@ -172,12 +177,13 @@ function begin(s: State, w: number) {
   s.result = "fight";
   s.restart = 0;
   s.preparing = false;
-  const def = waves[w - 1];
+  const def = waveDefinition(w);
   s.enemies = Array.from({ length: def.count }, (_, i) =>
     unit(s, foe.spawn + i * foe.spacing, gate.y, def.hp),
   );
 }
 export function command(s: State, a: Action, farmOnly = false): string {
+  if (a.type === "frontierStudy") return studyFrontier(s);
   if (a.type === "readDiscovery") {
     const index = s.stats.unreadDiscoveries.indexOf(a.species);
     if (index >= 0) s.stats.unreadDiscoveries.splice(index, 1);
@@ -250,7 +256,8 @@ export function command(s: State, a: Action, farmOnly = false): string {
       return "職種が無効です";
     if (residents(s) >= beds(s)) return "住宅が満員です";
     const price = hireCost(s, a.job);
-    if (new Decimal(s.money).lt(price)) return "雇用資金が不足しています";
+    if (goldValue(s.money) < goldValue(price))
+      return "雇用資金が不足しています";
     funds(s, "hire", price);
     if (s.best && s.tutorial !== "skip") s.tutorial = "done";
     s.workers.push({
@@ -281,7 +288,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
     if (!Object.hasOwn(crops, a.crop) || s.unlocked.includes(a.crop))
       return "研究対象が無効です";
     const price = crops[a.crop].research;
-    if (new Decimal(s.money).lt(price)) return "研究資金が不足しています";
+    if (goldValue(s.money) < price) return "研究資金が不足しています";
     funds(s, "research", price);
     s.unlocked.push(a.crop);
     return "";
@@ -321,7 +328,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
     if (
       !Number.isInteger(a.wave) ||
       a.wave < 1 ||
-      a.wave > Math.min(waves.length, s.best + 1)
+      a.wave > Math.min(maxWave, s.best + 1)
     )
       return "未解放のWaveです";
     if (s.result === "fight") return "戦闘終了までお待ちください";
@@ -352,7 +359,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
   if (!p) return "畑を選んでください";
   if (a.type === "plant") {
     if (p.stage !== "empty") return "空いた畑を選んでください";
-    const money = new Decimal(s.money);
+    const money = goldValue(s.money);
     const emergency = rescue(s);
     const kind = emergency ? "slime" : p.plan;
     if (emergency && !farmOnly) {
@@ -362,10 +369,10 @@ export function command(s: State, a: Action, farmOnly = false): string {
       s.restart = 0;
       s.gateHP = gate.hp;
       s.preparing = false;
-    } else if (!emergency && money.lt(crops[kind].price))
+    } else if (!emergency && money < crops[kind].price)
       return "資金不足です。育成・出撃を進めましょう";
     else if (!emergency) funds(s, "seed", crops[kind].price);
-    p.emergency = money.lt(farm.price);
+    p.emergency = money < farm.price;
     p.crop = kind;
     p.stage = "seed";
   } else if (a.type === "water") {
@@ -379,7 +386,7 @@ export function command(s: State, a: Action, farmOnly = false): string {
     if (error) return error;
     const [x, y] = point(p.tile);
     const u = {
-      ...unit(s, x, y, crops[p.crop].hp),
+      ...unit(s, x, y, maxAllyHP(s, p.crop)),
       crop: p.crop,
       home: p.tile,
     };
@@ -396,9 +403,9 @@ export function command(s: State, a: Action, farmOnly = false): string {
   for (const w of s.workers) if (w.target === a.index) release(w);
   return "";
 }
-function gain(s: State, kind: "bounty" | "bonus", n: number, message: string) {
+function gain(s: State, kind: "bounty" | "bonus", n: Gold, message: string) {
   funds(s, kind, n);
-  s.notice = message + " ＋" + n + " G";
+  s.notice = message + " ＋" + displayGold(n) + " G";
   s.noticeUntil = s.clock + 20;
 }
 function battlePoint({ id, x, y }: { id?: number; x: number; y: number }) {
@@ -429,9 +436,16 @@ function approach(u: Unit, x: number, speed: number) {
   u.y += Math.max(-speed, Math.min(speed, targetY - u.y));
 }
 function nearest(from: Unit, targets: Unit[]) {
-  return targets
-    .filter((t) => t.hp > 0)
-    .sort((a, b) => Math.abs(a.x - from.x) - Math.abs(b.x - from.x))[0];
+  let closest: Unit | undefined;
+  let distance = Infinity;
+  for (const target of targets) {
+    if (target.hp <= 0) continue;
+    const gap = Math.abs(target.x - from.x);
+    if (gap >= distance) continue;
+    closest = target;
+    distance = gap;
+  }
+  return closest;
 }
 export function tick(
   s: State,
@@ -480,7 +494,7 @@ export function tick(
           : null;
     if (wave && begin(s, wave)) s.restart = 1;
   }
-  const def = waves[s.wave - 1];
+  const def = waveDefinition(s.wave);
   for (const u of [...s.units, ...s.enemies]) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
@@ -503,13 +517,13 @@ export function tick(
         s.units.filter(
           (t) =>
             t.x >= gate.x &&
-            t.hp < fighters[t.crop].hp &&
+            t.hp < maxAllyHP(s, t.crop) &&
             Math.abs(t.x - u.x) <= stats.range,
         ),
       );
       if (ally) {
         const before = ally.hp;
-        ally.hp = Math.min(fighters[ally.crop].hp, ally.hp + labRules.heal);
+        ally.hp = Math.min(maxAllyHP(s, ally.crop), ally.hp + labRules.heal);
         show?.({
           kind: "heal",
           from: battlePoint(u),
@@ -530,12 +544,14 @@ export function tick(
     if (Math.abs(e.x - u.x) > stats.range)
       approach(u, Math.max(gate.x, Math.min(e.x, limit)), stats.speed);
     else if (!u.cool) {
-      const elementFactor = multiplier(affinity[u.crop], elements[s.wave - 1]);
+      const elementFactor = multiplier(affinity[u.crop], def.element);
       const damage = hit(
         e,
         Math.max(
           1,
-          Math.floor((stats.damage + s.power + boost) * elementFactor),
+          Math.floor(
+            (stats.damage + s.power + s.frontierLevel + boost) * elementFactor,
+          ),
         ),
       );
       u.cool = stats.interval;
@@ -579,7 +595,7 @@ export function tick(
             1,
             Math.floor(
               (def.damage - (present("mist") ? labRules.weak : 0)) *
-                multiplier(elements[s.wave - 1], affinity[target.crop]),
+                multiplier(def.element, affinity[target.crop]),
             ),
           ),
         );
@@ -632,7 +648,7 @@ export function tick(
       kind: "victory",
       wave: s.wave,
       defeated: def.count,
-      bounty: def.count * def.bounty,
+      bounty: goldAmount(BigInt(def.count) * goldValue(def.bounty)),
       first,
       bonus: first ? def.bonus : 0,
     });

@@ -1,4 +1,4 @@
-import Decimal from "break_eternity.js";
+import { displayGold, goldValue } from "../core/gold";
 import { useEffect, useState } from "react";
 import { labRules } from "../content/life";
 import {
@@ -36,7 +36,7 @@ const expenseNames = {
 const species = Object.keys(fighters) as Species[];
 
 function sumFunds(values: string[]) {
-  return values.reduce((total, value) => total.add(value), new Decimal(0));
+  return values.reduce((total, value) => total + goldValue(value), 0n);
 }
 
 function Row({ title, value }: { title: string; value: string }) {
@@ -49,22 +49,22 @@ function Row({ title, value }: { title: string; value: string }) {
 }
 
 function Balance({ income, expense }: { income: string; expense: string }) {
-  const net = new Decimal(income).sub(expense);
+  const net = goldValue(income) - goldValue(expense);
   return (
     <dl className="catalog-metrics balance">
       <div>
         <dt>収入</dt>
-        <dd>{income} G</dd>
+        <dd>{displayGold(income)} G</dd>
       </div>
       <div>
         <dt>支出</dt>
-        <dd>{expense} G</dd>
+        <dd>{displayGold(expense)} G</dd>
       </div>
       <div>
         <dt>差引</dt>
         <dd>
-          {net.gt(0) ? "+" : ""}
-          {net.toString()} G
+          {net > 0n ? "+" : ""}
+          {displayGold(net)} G
         </dd>
       </div>
     </dl>
@@ -190,14 +190,14 @@ export function EconomyStats({ s }: { s: State }) {
               <Row
                 key={kind}
                 title={incomeNames[kind]}
-                value={`${income[kind]} G`}
+                value={`${displayGold(income[kind])} G`}
               />
             ))}
             {expenseKinds.map((kind) => (
               <Row
                 key={kind}
                 title={expenseNames[kind]}
-                value={`${expense[kind]} G`}
+                value={`${displayGold(expense[kind])} G`}
               />
             ))}
           </dl>

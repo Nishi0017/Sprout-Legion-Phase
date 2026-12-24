@@ -1474,3 +1474,78 @@ test("希少種の初発見を表示し、図鑑を確認するまでNEWが残�
   await expect(milestone).toHaveCount(0);
   await page.close();
 });
+
+test("スマホで第3章を選び、大きな資金から継続軍団研究を繰り返す", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 360, height: 740 },
+  });
+  const game = initial();
+  game.best = 20;
+  game.wave = 20;
+  game.money = (10n ** 100n).toString();
+  game.advanced = true;
+  game.unlocked.push("mash");
+  Object.assign(game.lab, { scientist: true, era: 3, points: 10 });
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save"))
+        localStorage.setItem("sprout-legion.save", raw);
+    },
+    encode(game, Date.now()),
+  );
+  await page.goto("/");
+  const tap = (name: string) =>
+    page.getByRole("button", { name, exact: true }).tap();
+  await expect(page.locator("header strong")).toHaveText("1e100 G");
+  await tap("次のWave");
+  await expect(page.locator(".waveLabel")).toHaveText("Wave 3-1");
+  await expect(page.locator(".waveDots li")).toHaveCount(10);
+  await tap("経営");
+  await tap("研究");
+  await tap("研究 2000 G");
+  await tap("研究 32000 G");
+  await expect(
+    page.getByRole("heading", { name: /継続軍団研究/ }),
+  ).toContainText("Lv.2");
+  const stored = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
+  );
+  expect(stored.money).toBe((10n ** 100n - 34000n).toString());
+  expect(stored.frontierLevel).toBe(2);
+  await page.reload();
+  await expect(page.locator(".waveLabel")).toHaveText("Wave 3-1");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  await page.close();
+});
+
+test("非常に先のWaveでも離席の候補を有限に表示し、通算番号で選べる", async ({
+  page,
+}) => {
+  const game = initial();
+  game.best = 1_000_000;
+  game.wave = 1_000_001;
+  game.preparing = true;
+  await page.addInitScript(
+    (raw) => {
+      if (!localStorage.getItem("sprout-legion.save"))
+        localStorage.setItem("sprout-legion.save", raw);
+    },
+    encode(game, Date.now()),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "保存・案内", exact: true }).click();
+  const wave = page.getByLabel("離席中の戦闘");
+  await expect(wave.locator("option")).toHaveCount(32);
+  await page.getByLabel("攻略済みの通算Wave番号").fill("701");
+  await page.getByRole("button", { name: "このWaveを離席中に周回" }).click();
+  await expect(wave).toHaveValue("701");
+  await page.reload();
+  await page.getByRole("button", { name: "保存・案内", exact: true }).click();
+  await expect(wave).toHaveValue("701");
+  await expect(wave.locator("option")).toHaveCount(33);
+});

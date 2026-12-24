@@ -1,3 +1,5 @@
+import { maxAllyHP } from "./frontier";
+import { goldValue } from "./gold";
 import {
   methods,
   special,
@@ -97,7 +99,7 @@ export function produce(s: State, b: Structure) {
       crop: kind,
       x,
       y,
-      hp: creatures[kind].hp,
+      hp: maxAllyHP(s, kind),
       cool: 0,
       hit: 0,
     });
@@ -142,7 +144,7 @@ export function villageCommand(s: State, a: VillageAction) {
     if (!special(a.method) || s.studies.includes(a.method))
       return "研究対象を確認してください";
     const cost = methods[a.method].research;
-    if (Number(s.money) < cost) return "研究資金不足";
+    if (goldValue(s.money) < cost) return "研究資金不足";
     funds(s, "research", cost);
     s.studies.push(a.method);
     return "";

@@ -1,3 +1,4 @@
+import { displayGold } from "../core/gold";
 import type Phaser from "phaser";
 import type { BattleImpact, BattlePoint } from "../core/battleEvents";
 
@@ -157,7 +158,9 @@ export class BattleEffects {
           if (label) {
             label.setAlpha(1).setY(labelY);
             if (event.gold)
-              label.setText("−" + event.amount + "  +" + event.gold + " G");
+              label.setText(
+                "−" + event.amount + "  +" + displayGold(event.gold) + " G",
+              );
           }
           return true;
         }
@@ -221,7 +224,9 @@ export class BattleEffects {
             }
           }
           if (event.gold && impactAge > 250)
-            label?.setText("+" + event.gold + " G").setColor("#ffdd72");
+            label
+              ?.setText("+" + displayGold(event.gold) + " G")
+              .setColor("#ffdd72");
         }
         return true;
       },

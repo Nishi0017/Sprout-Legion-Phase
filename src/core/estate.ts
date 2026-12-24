@@ -9,7 +9,7 @@ import { funds } from "./statistics";
 import { lab } from "./life";
 import { batch, type Batch } from "./village";
 import { special } from "../content/rules";
-import Decimal from "break_eternity.js";
+import { goldValue } from "./gold";
 import {
   buildings,
   type Building,
@@ -163,11 +163,11 @@ export const upgradeCost = (s: State, key: keyof typeof upgrades) =>
   upgrades[key].cost * (1 + s[key]);
 
 export function manage(s: State, a: Management): string {
-  const money = new Decimal(s.money);
+  const money = goldValue(s.money);
   if (a.type === "hireCollector") {
     if (s.collector) return "回収係は雇用済みです";
     if (residents(s) >= beds(s)) return "住宅が満員です";
-    if (money.lt(rule.collectorCost)) return "雇用資金が不足しています";
+    if (money < rule.collectorCost) return "雇用資金が不足しています";
     funds(s, "hire", rule.collectorCost);
     s.collector = true;
     return "";
@@ -187,7 +187,7 @@ export function manage(s: State, a: Management): string {
     if (!Object.hasOwn(upgrades, a.key) || s[a.key] >= rule.maxLevel)
       return "研究上限です";
     const cost = upgradeCost(s, a.key);
-    if (money.lt(cost)) return "研究資金が不足しています";
+    if (money < cost) return "研究資金が不足しています";
     funds(s, "research", cost);
     s[a.key]++;
     return "";
@@ -226,7 +226,7 @@ export function placementError(s: State, action: Placement) {
 }
 
 function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
-  const money = new Decimal(s.money);
+  const money = goldValue(s.money);
   // Validate a complete candidate layout before cancelling reservations or charging.
   const next = structuredClone(s);
   let cost = 0;
@@ -291,7 +291,7 @@ function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
       }
     }
   }
-  if (money.lt(cost)) return "資金が不足しています";
+  if (money < cost) return "資金が不足しています";
   const error = layout(next);
   if (error) return error;
   if (commit) {

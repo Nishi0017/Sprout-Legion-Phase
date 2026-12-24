@@ -12,6 +12,7 @@ import {
   type Crop,
 } from "../content/rules";
 import { hireCost } from "../core/workers";
+import { displayGold } from "../core/gold";
 import type { State, Job, command } from "../core/game";
 
 const title = (job: Job) => (special(job) ? methods[job].job : jobs[job].name);
@@ -50,7 +51,7 @@ export function Staff({ s, send }: Props) {
             aria-label={title(job) + "を雇用"}
             onClick={() => send({ type: "hire", job })}
           >
-            雇用 {hireCost(s, job)} G
+            雇用 {displayGold(hireCost(s, job))} G
           </button>
         </div>
       ))}

@@ -1,3 +1,4 @@
+import { goldValue } from "./gold";
 import type { State } from "./game";
 import { gate, jobs } from "../content/rules";
 export const modes = ["intro", "follow", "manual", "skip", "done"] as const;
@@ -11,7 +12,7 @@ type Guidance = {
 export function guidance(s: State): Guidance | null {
   if (s.tutorial === "skip" || s.tutorial === "done") return null;
   if (s.best && s.result !== "lost" && !s.preparing) {
-    if (Number(s.money) < jobs.plant.cost) {
+    if (goldValue(s.money) < jobs.plant.cost) {
       if (s.stock)
         return {
           target: "economy",

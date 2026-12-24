@@ -39,6 +39,12 @@ export function commandMilestone(
       detail: "種まき・水やり・収穫を係に任せられます",
     };
   switch (action.type) {
+    case "frontierStudy":
+      return {
+        kind: "research",
+        title: `継続軍団研究 Lv.${s.frontierLevel}`,
+        detail: "仲間の攻撃 +1 ・ 最大HP +2",
+      };
     case "research":
       return {
         kind: "research",

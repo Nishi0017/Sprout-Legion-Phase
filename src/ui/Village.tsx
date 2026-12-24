@@ -1,3 +1,4 @@
+import { maxAllyHP } from "../core/frontier";
 import { Lab } from "./Lab";
 import { Requirements, type Travel } from "./Requirements";
 import { missingAmount } from "../core/requirements";
@@ -165,7 +166,8 @@ export function Village({
       <h3>回収した魂</h3>
       {Object.entries(creatures).map(([k, d]) => (
         <p key={k}>
-          {d.name}　{d.role}　HP {d.hp}　攻撃 {d.damage + s.power}　魂{" "}
+          {d.name}　{d.role}　HP {maxAllyHP(s, k as keyof typeof creatures)}
+          　攻撃 {d.damage + s.power + s.frontierLevel}　魂{" "}
           {s.souls[k as keyof typeof creatures]}
         </p>
       ))}

@@ -1,3 +1,4 @@
+import { displayGold } from "../core/gold";
 import type { State } from "../core/game";
 import {
   available,
@@ -101,7 +102,10 @@ export function Requirements({
             <dt>{name}</dt>
             <dd>
               <span>
-                所持 {available(s, input.resource)}
+                所持{" "}
+                {input.resource === "gold"
+                  ? displayGold(s.money)
+                  : available(s, input.resource)}
                 {unit} / 必要 {input.amount}
                 {unit}
                 {!!input.reserve && (

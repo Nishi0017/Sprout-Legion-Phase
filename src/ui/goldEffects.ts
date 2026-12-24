@@ -1,8 +1,10 @@
+import { displayGold, goldValue, type Gold } from "../core/gold";
+
 type ScreenPoint = { x: number; y: number };
 
 export function goldEffects(layer: HTMLElement, balance: HTMLElement) {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  let previous: { amount: number; expires: number } | undefined;
+  let previous: { amount: bigint; expires: number } | undefined;
   let pulse: Animation | undefined;
 
   function animate(
@@ -18,7 +20,7 @@ export function goldEffects(layer: HTMLElement, balance: HTMLElement) {
   }
 
   return {
-    show(amount: number, source?: ScreenPoint, bonus = false) {
+    show(amount: Gold, source?: ScreenPoint, bonus = false) {
       const rect = balance.getBoundingClientRect();
       const target = {
         x: (rect.left + rect.right) / 2,
@@ -28,12 +30,13 @@ export function goldEffects(layer: HTMLElement, balance: HTMLElement) {
       const moving = !reducedMotion.matches;
       const now = performance.now();
       const total =
-        amount + (previous && now < previous.expires ? previous.amount : 0);
+        goldValue(amount) +
+        (previous && now < previous.expires ? previous.amount : 0n);
       previous = { amount: total, expires: now + 620 };
       layer.querySelector(".gold-gain")?.remove();
       const gain = document.createElement("span");
       gain.className = bonus ? "gold-gain gold-bonus" : "gold-gain";
-      gain.textContent = `+${total} G`;
+      gain.textContent = `+${displayGold(total)} G`;
       gain.style.left = `${Math.max(4, rect.right)}px`;
       gain.style.top = `${rect.bottom + 1}px`;
       animate(

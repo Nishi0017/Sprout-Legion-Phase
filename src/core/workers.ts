@@ -4,7 +4,7 @@ import { shortage } from "./village";
 import { housing, jobs, roads, plots, farm, crops } from "../content/rules";
 import { space } from "./estate";
 import type { State, Job } from "./game";
-import Decimal from "break_eternity.js";
+import { goldAmount, goldValue } from "./gold";
 
 export type Worker = {
   id: number;
@@ -19,10 +19,11 @@ export type Worker = {
   blocked: string;
 };
 export function hireCost(s: State, job: Job) {
-  return Math.ceil(
-    (special(job) ? methods[job].wage : jobs[job].cost) *
-      housing.rate ** s.workers.filter((w) => w.job === job).length,
-  );
+  const count = BigInt(s.workers.filter((w) => w.job === job).length);
+  const base = BigInt(special(job) ? methods[job].wage : jobs[job].cost);
+  const numerator = base * housing.rate.numerator ** count;
+  const denominator = housing.rate.denominator ** count;
+  return goldAmount((numerator + denominator - 1n) / denominator);
 }
 export function duration(tile: number, s?: State) {
   if (s) {
@@ -141,7 +142,7 @@ function reserve(s: State, w: Worker, free: boolean) {
     if (
       w.job === "plant" &&
       !free &&
-      new Decimal(s.money).lt(crops[p.plan].price)
+      goldValue(s.money) < crops[p.plan].price
     ) {
       w.blocked = "種代不足";
       continue;

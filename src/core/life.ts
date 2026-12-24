@@ -1,12 +1,12 @@
+import { maxAllyHP } from "./frontier";
 import { missingAmount, type Requirement } from "./requirements";
 import { funds, recordProduction } from "./statistics";
-import Decimal from "break_eternity.js";
+import { goldValue } from "./gold";
 import {
   labRules as rules,
   research,
   processing,
   recipes,
-  life,
   type Life,
 } from "../content/life";
 import { farm, economy, gate } from "../content/rules";
@@ -75,8 +75,8 @@ export function operate(s: State, k: LabAction["task"]) {
   const l = s.lab;
   if (!s.advanced) return "里への昇格が必要です";
   if (k === "hire") {
-    const money = new Decimal(s.money);
-    if (l.scientist || money.lt(rules.hire))
+    const money = goldValue(s.money);
+    if (l.scientist || money < rules.hire)
       return "雇用済み、または資金不足です";
     funds(s, "hire", rules.hire);
     l.scientist = true;
@@ -102,7 +102,7 @@ export function operate(s: State, k: LabAction["task"]) {
       crop: l.product,
       x: gate.x - 3,
       y: gate.y,
-      hp: life[l.product].hp,
+      hp: maxAllyHP(s, l.product),
       cool: 0,
       hit: 0,
     });

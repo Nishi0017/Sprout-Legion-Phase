@@ -1,3 +1,5 @@
+import { frontier } from "../core/frontier";
+import { goldValue, previousGoldTotal } from "../core/gold";
 import { farmJobs } from "../content/rules";
 import { defaultRecovery, recoveryModes } from "../core/recovery";
 import {
@@ -28,7 +30,9 @@ import {
   jobs,
   economy,
   farm,
-  waves,
+  maxWave,
+  lastStoryWave,
+  waveDefinition,
   waveDelay,
   gate,
 } from "../content/rules";
@@ -53,7 +57,12 @@ const unit = z.object({
   hit: int,
 });
 const moving = { tile: int, next: int, progress: int };
-const total = z.string().regex(/^\d+(?:\.\d+)?(?:e\+?\d+)?$/);
+const total = z.string().transform((raw, ctx) => {
+  const value = previousGoldTotal(raw);
+  if (value !== undefined) return value;
+  ctx.addIssue({ code: "custom", message: "資金の集計値が無効です" });
+  return z.NEVER;
+});
 const statsSchema = z.object({
   startedAt: int.nullable(),
   income: z.record(z.enum(incomeKinds), total),
@@ -81,9 +90,10 @@ const state = z.object({
   money: z
     .string()
     .regex(/^\d+$/)
-    .refine((v) => Number.isSafeInteger(Number(v))),
+    .transform((raw) => goldValue(raw).toString()),
   lots: int.min(1).max(economy.maxLots),
   power: int.max(3),
+  frontierLevel: int.max(frontier.maxLevel).default(0),
   army: int.max(3),
   revision: int,
   stock: int,
@@ -186,8 +196,8 @@ const state = z.object({
   queue: z.array(unit).max(farm.queue),
   enemies: z.array(unit),
   nextId: int.positive(),
-  wave: int.min(1).max(waves.length),
-  best: int.max(waves.length),
+  wave: int.min(1).max(maxWave),
+  best: int.max(maxWave),
   gateHP: int.max(gate.hp),
   result: z.enum(["idle", "fight", "won", "lost"]),
   repeat: z.boolean(),
@@ -319,12 +329,13 @@ export function decode(raw: string): Save {
     !s.unlocked.includes("slime") ||
     s.units.length > active(s) ||
     s.best + 1 < s.wave ||
+    (s.frontierLevel > 0 && (s.best < lastStoryWave || s.lab.era < 3)) ||
     s.awayWave > s.best ||
     s.recovery.minimum > active(s) ||
     (s.recovery.mode === "fallback" && !s.best) ||
     s.lastCleared > s.best ||
     (s.result === "fight") !== !!s.enemies.length ||
-    s.enemies.length > waves[s.wave - 1].count ||
+    s.enemies.length > waveDefinition(s.wave).count ||
     groundMaterials(s) + loot + s.enemies.length > economy.buffer ||
     s.sites.filter((b) => b.kind === "bed").length !== plots.length ||
     s.plots.some(
@@ -352,8 +363,14 @@ export function decode(raw: string): Save {
     )
   )
     throw Error("無効な経路");
-  // Older saves could stop permanently on the victory screen.
-  if (s.result === "won" && !s.restart && nextBattle(s)) s.restart = waveDelay;
+  // The old final victory is a manual entry point to Chapter 3.
+  if (
+    s.result === "won" &&
+    !s.restart &&
+    (s.wave !== lastStoryWave || s.repeat) &&
+    nextBattle(s)
+  )
+    s.restart = waveDelay;
   // Older saves stored uncollected materials as a single count.
   for (let i = 0; i < loot; i++) {
     s.drops.push({

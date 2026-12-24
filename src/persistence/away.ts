@@ -1,7 +1,8 @@
+import { goldAmount, goldValue } from "../core/gold";
 import { recoveryWave } from "../core/recovery";
 import { groundMaterials } from "../core/drops";
 import { command, nextBattle, tick, type State } from "../core/game";
-import { stepMs, economy, waveDelay, waves } from "../content/rules";
+import { stepMs, economy, waveDelay, waveDefinition } from "../content/rules";
 import type { Save } from "./save";
 
 export function elapsed(savedAt: number, now: number) {
@@ -31,7 +32,7 @@ export function resume(save: Save, now: number) {
         ? recovery
         : 0
       : requested;
-  const money = Number(s.money),
+  const money = goldValue(s.money),
     stock = materials(s),
     dead = losses(s);
   const previous = {
@@ -56,6 +57,7 @@ export function resume(save: Save, now: number) {
   }
   // Keep space for every pending drop of the suspended encounter.
   const reserved = switched ? previous.enemies.length : 0;
+  const combatCapacity = wave ? reserved + waveDefinition(wave).count : 0;
   for (let i = 0; i < steps; i++) {
     if (
       wave &&
@@ -63,7 +65,7 @@ export function resume(save: Save, now: number) {
       s.result !== "fight" &&
       s.result !== "lost" &&
       s.units.length &&
-      groundMaterials(s) + reserved + waves[wave - 1].count <= economy.buffer
+      groundMaterials(s) + combatCapacity <= economy.buffer
     ) {
       command(s, { type: "wave", wave });
     }
@@ -72,10 +74,10 @@ export function resume(save: Save, now: number) {
       !wave ||
       (lost
         ? recoveryWave(s) !== wave ||
-          groundMaterials(s) + reserved + waves[wave - 1].count > economy.buffer
+          groundMaterials(s) + combatCapacity > economy.buffer
         : s.result !== "fight" &&
           (!s.restart ||
-            groundMaterials(s) + reserved + waves[wave - 1].count >
+            groundMaterials(s) + reserved + waveDefinition(wave).count >
               economy.buffer));
     tick(s, idle, undefined, wave);
     if (
@@ -106,7 +108,7 @@ export function resume(save: Save, now: number) {
     discoveries: s.stats.discovered.slice(discoveredBefore),
     wave,
     switched,
-    gold: Number(s.money) - money,
+    gold: goldAmount(goldValue(s.money) - money),
     materials: materials(s) - stock,
     losses: losses(s) - dead,
   };

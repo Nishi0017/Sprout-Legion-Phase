@@ -1,4 +1,4 @@
-import Decimal from "break_eternity.js";
+import { goldValue, type GoldInput } from "./gold";
 import { stepMs, type Species } from "../content/rules";
 import type { State } from "./game";
 
@@ -72,22 +72,21 @@ function current(s: State) {
   return entry;
 }
 
-export function funds(s: State, kind: FundKind, amount: number) {
-  if (!amount) return;
+export function funds(s: State, kind: FundKind, amount: GoldInput) {
+  const value = goldValue(amount);
+  if (!value) return;
   const entry = current(s);
-  const balance = new Decimal(s.money);
+  const balance = goldValue(s.money);
   if (kind === "bounty" || kind === "bonus" || kind === "sale") {
-    s.money = balance.add(amount).toString();
-    s.stats.income[kind] = new Decimal(s.stats.income[kind])
-      .add(amount)
-      .toString();
-    entry.income = new Decimal(entry.income).add(amount).toString();
+    s.money = (balance + value).toString();
+    s.stats.income[kind] = (goldValue(s.stats.income[kind]) + value).toString();
+    entry.income = (goldValue(entry.income) + value).toString();
   } else {
-    s.money = balance.sub(amount).toString();
-    s.stats.expense[kind] = new Decimal(s.stats.expense[kind])
-      .add(amount)
-      .toString();
-    entry.expense = new Decimal(entry.expense).add(amount).toString();
+    s.money = (balance - value).toString();
+    s.stats.expense[kind] = (
+      goldValue(s.stats.expense[kind]) + value
+    ).toString();
+    entry.expense = (goldValue(entry.expense) + value).toString();
   }
 }
 
@@ -114,8 +113,12 @@ export function recentActivity(s: State) {
   const result = period(second);
   for (const item of s.stats.recent) {
     if (item.second <= second - recentSeconds) continue;
-    result.income = new Decimal(result.income).add(item.income).toString();
-    result.expense = new Decimal(result.expense).add(item.expense).toString();
+    result.income = (
+      goldValue(result.income) + goldValue(item.income)
+    ).toString();
+    result.expense = (
+      goldValue(result.expense) + goldValue(item.expense)
+    ).toString();
     result.produced += item.produced;
     result.kills += item.kills;
   }

@@ -1,3 +1,4 @@
+import { maxAllyHP } from "../core/frontier";
 import { FarmMotion } from "./farmMotion";
 import { landscapeAge, landscapeTheme } from "./landscape";
 import { BattleEffects } from "./battleEffects";
@@ -6,7 +7,13 @@ import { economy, type Building, type Species } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
-import { bossWave, gate, fighters, waves, stepMs } from "../content/rules";
+import {
+  bossWave,
+  gate,
+  fighters,
+  waveDefinition,
+  stepMs,
+} from "../content/rules";
 import { tick, type State, type Tool, type Unit } from "../core/game";
 import { cartDuration, point as coordinates } from "../core/estate";
 import { duration } from "../core/workers";
@@ -684,7 +691,7 @@ export class MapScene extends Phaser.Scene {
           .lineBetween(x + shift + 1, y - 9, x + shift + 6, y - 5);
       }
       const boss = !ally && bossWave(s.wave);
-      const maxHP = ally ? fighters[u.crop].hp : waves[s.wave - 1].hp;
+      const maxHP = ally ? maxAllyHP(s, u.crop) : waveDefinition(s.wave).hp;
       if (u.hp < maxHP || boss)
         bar(
           x + shift,

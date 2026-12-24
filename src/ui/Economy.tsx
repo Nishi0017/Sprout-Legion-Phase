@@ -1,3 +1,5 @@
+import { frontier, frontierBlock, frontierCost } from "../core/frontier";
+import { displayGold } from "../core/gold";
 import { Bestiary } from "./Bestiary";
 import { EconomyStats } from "./EconomyStats";
 import { labRules, processing } from "../content/life";
@@ -19,6 +21,8 @@ import {
   upgrades,
   affinity,
   fighters,
+  lastStoryWave,
+  waveLabel,
   type Method,
   type Species,
 } from "../content/rules";
@@ -41,7 +45,7 @@ export function Economy({
   const material = groundMaterials(s);
   return (
     <>
-      <h2>経営　{s.money} G</h2>
+      <h2 title={s.money + " G"}>経営　{displayGold(s.money)} G</h2>
       <div className="economy-navigation" role="group" aria-label="経営の操作">
         {["在庫", "研究", "里", "図鑑", "統計"].map((name) => (
           <button
@@ -163,6 +167,40 @@ export function Economy({
               </div>
             );
           })}
+          {s.advanced && (
+            <div className="economy-card">
+              <h4>
+                継続軍団研究 <small>Lv.{s.frontierLevel}</small>
+              </h4>
+              <p>仲間の攻撃 +1 ・ 最大HP +{frontier.hpPerLevel}</p>
+              {s.lab.era < 3 || s.best < lastStoryWave ? (
+                <ul>
+                  <li>
+                    未来生命工学　{s.lab.era >= 3 ? "研究済み" : "未研究"}
+                  </li>
+                  <li>
+                    Wave {waveLabel(lastStoryWave)}　
+                    {s.best >= lastStoryWave ? "攻略済み" : "未攻略"}
+                  </li>
+                </ul>
+              ) : (
+                <>
+                  <p>
+                    研究ポイント {s.lab.points} / 必要 {frontier.pointCost} pt
+                  </p>
+                  {frontierBlock(s) && (
+                    <p className="economy-warning">{frontierBlock(s)}</p>
+                  )}
+                  <button
+                    disabled={!!frontierBlock(s)}
+                    onClick={() => send({ type: "frontierStudy" })}
+                  >
+                    研究 {displayGold(frontierCost(s))} G
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <div className="economy-card">
             <h4>時代研究と施設</h4>
             <p>
@@ -184,7 +222,8 @@ export function Economy({
           </p>
           {s.unlocked.map((k) => (
             <div key={k} className="row">
-              {crops[k].name}　{affinity[k]}　攻撃 {crops[k].damage + s.power}
+              {crops[k].name}　{affinity[k]}　攻撃{" "}
+              {crops[k].damage + s.power + s.frontierLevel}
             </div>
           ))}
         </>
