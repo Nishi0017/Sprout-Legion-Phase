@@ -1,8 +1,7 @@
 import { goldAmount, goldValue } from "../core/gold";
 import { recoveryWave } from "../core/recovery";
-import { groundMaterials } from "../core/drops";
-import { command, nextBattle, tick, type State } from "../core/game";
-import { stepMs, economy, waveDelay, waveDefinition } from "../content/rules";
+import { command, full, nextBattle, tick, type State } from "../core/game";
+import { stepMs, waveDelay } from "../content/rules";
 import type { Save } from "./save";
 
 export function elapsed(savedAt: number, now: number) {
@@ -46,10 +45,12 @@ export function resume(save: Save, now: number) {
   const switched =
     wave > 0 && s.result !== "lost" && wave !== s.wave && steps > 0;
   const repeat = s.repeat;
+  const previousBattleRules = s.legacyBattle;
   let startedFallback = false;
   if (wave && steps) s.repeat = true;
   const beforeId = s.nextId;
   if (switched) {
+    delete s.legacyBattle;
     s.enemies = [];
     s.wave = wave;
     s.result = "idle";
@@ -57,7 +58,6 @@ export function resume(save: Save, now: number) {
   }
   // Keep space for every pending drop of the suspended encounter.
   const reserved = switched ? previous.enemies.length : 0;
-  const combatCapacity = wave ? reserved + waveDefinition(wave).count : 0;
   for (let i = 0; i < steps; i++) {
     if (
       wave &&
@@ -65,7 +65,7 @@ export function resume(save: Save, now: number) {
       s.result !== "fight" &&
       s.result !== "lost" &&
       s.units.some((u) => u.ranch === undefined) &&
-      groundMaterials(s) + combatCapacity <= economy.buffer
+      !full(s, wave, reserved)
     ) {
       command(s, { type: "wave", wave });
     }
@@ -73,12 +73,8 @@ export function resume(save: Save, now: number) {
     const idle =
       !wave ||
       (lost
-        ? recoveryWave(s) !== wave ||
-          groundMaterials(s) + combatCapacity > economy.buffer
-        : s.result !== "fight" &&
-          (!s.restart ||
-            groundMaterials(s) + reserved + waveDefinition(wave).count >
-              economy.buffer));
+        ? recoveryWave(s) !== wave || full(s, wave, reserved)
+        : s.result !== "fight" && (!s.restart || full(s, wave, reserved)));
     tick(s, idle, undefined, wave);
     if (
       lost &&
@@ -88,7 +84,10 @@ export function resume(save: Save, now: number) {
     )
       startedFallback = true;
   }
-  if (switched) Object.assign(s, previous);
+  if (switched) {
+    Object.assign(s, previous);
+    if (previousBattleRules) s.legacyBattle = previousBattleRules;
+  }
 
   if (
     !wave &&

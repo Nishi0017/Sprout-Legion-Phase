@@ -16,6 +16,7 @@ import { cartCapacity, stockLimit, upgradeCost } from "../core/estate";
 import {
   crops,
   economy,
+  fieldCapacity,
   upgrades,
   affinity,
   fighters,
@@ -88,7 +89,7 @@ export function Economy({
             <h3>敵素材</h3>
             <p>
               倉庫 {s.stock}/{stockLimit(s)}　運搬中 {s.cart.load}/
-              {cartCapacity(s)}　未回収 {material}/{economy.buffer}
+              {cartCapacity(s)}　未回収 {material}/{fieldCapacity(s.wave)}
             </p>
             {collectionFull(s) && (
               <p className="economy-warning">
@@ -161,7 +162,7 @@ export function Economy({
                   disabled={max || !!missingAmount(s, need)}
                   onClick={() => send({ type: "upgrade", key })}
                 >
-                  {max ? "強化完了" : `強化 ${need.amount} G`}
+                  {max ? "強化完了" : `強化 ${displayGold(need.amount)} G`}
                 </button>
               </div>
             );
@@ -171,7 +172,7 @@ export function Economy({
               <h4>
                 継続軍団研究 <small>Lv.{s.frontierLevel}</small>
               </h4>
-              <p>仲間の攻撃 +1 ・ 最大HP +{frontier.hpPerLevel}</p>
+              <p>仲間の攻撃と最大HPが毎段階およそ2倍</p>
               {!hasSkill(s, "frontier") ? (
                 <button onClick={() => choose("スキルツリー")}>
                   解放条件をスキルツリーで確認

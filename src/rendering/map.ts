@@ -1,4 +1,5 @@
-import { combatValue, enemies } from "../content/enemies";
+import { enemyHP } from "../content/enemies";
+import { visibleAllies } from "./visibleAllies";
 import { maxAllyHP } from "../core/frontier";
 import { FarmMotion } from "./farmMotion";
 import { landscapeAge, landscapeTheme } from "./landscape";
@@ -8,14 +9,14 @@ import { economy, type Building, type Species } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
 import Phaser from "phaser";
+import { bossWave, gate, fighters, stepMs } from "../content/rules";
 import {
-  bossWave,
-  gate,
-  fighters,
-  waveDefinition,
-  stepMs,
-} from "../content/rules";
-import { tick, type State, type Tool, type Unit } from "../core/game";
+  battleDefinition,
+  tick,
+  type State,
+  type Tool,
+  type Unit,
+} from "../core/game";
 import { cartDuration, point as coordinates } from "../core/estate";
 import { duration, plotTask } from "../core/workers";
 import { special } from "../content/rules";
@@ -46,7 +47,6 @@ const farmColors = { plant: 0xffd574, water: 0x91e9ff, harvest: 0xffe58a };
 const farmEffectMs = 420;
 const dragThreshold = 8;
 const dropRadius = 12;
-const renderedAllyLimit = 120;
 
 export class MapScene extends Phaser.Scene {
   private portraits = new Map<Species, string>();
@@ -727,7 +727,10 @@ export class MapScene extends Phaser.Scene {
     }
     if (cart.load) g.fillStyle(0xffce4d).fillRect(cx - 6, cy - 9, 12, 9);
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
+    const def = battleDefinition(s);
     const draw = (u: Unit, ally: boolean) => {
+      const kind = u.enemy ?? (bossWave(s.wave) ? "warden" : "sprig");
+      const boss = !ally && kind === "warden";
       const lane = u.id % 25;
       const before = this.last.get(u.id) ?? [u.x, u.y];
       const lerp = (from: number, to: number) =>
@@ -762,32 +765,21 @@ export class MapScene extends Phaser.Scene {
             )
           : 0;
       if (u.x >= gate.x || u.home === undefined)
-        shadow.fillEllipse(
-          x + shift,
-          y + 10,
-          !ally && bossWave(s.wave) ? 37 : 22,
-          5,
-        );
+        shadow.fillEllipse(x + shift, y + 10, boss ? 37 : 22, 5);
       const sprite = image(
         String(u.id),
-        ally ? u.crop : (u.enemy ?? "sprig"),
+        ally ? u.crop : kind,
         x + shift,
         y - hop,
       );
-      sprite.setScale(!ally && bossWave(s.wave) ? 1.7 : 1);
+      sprite.setScale(boss ? 1.7 : 1);
       sprite.setAlpha(flash ? 0.62 : 1);
       if (flash) {
         g.lineStyle(2, 0xfff5d6, 0.95)
           .lineBetween(x + shift - 8, y - 6, x + shift + 8, y + 5)
           .lineBetween(x + shift + 1, y - 9, x + shift + 6, y - 5);
       }
-      const boss = !ally && bossWave(s.wave);
-      const maxHP = ally
-        ? maxAllyHP(s, u.crop)
-        : combatValue(
-            waveDefinition(s.wave).hp,
-            enemies[u.enemy ?? "sprig"].hp,
-          );
+      const maxHP = ally ? maxAllyHP(s, u.crop) : enemyHP(def, s.wave, kind);
       if (u.hp < maxHP || boss)
         bar(
           x + shift,
@@ -796,8 +788,7 @@ export class MapScene extends Phaser.Scene {
           ally ? 0x97ec65 : 0xff7669,
         );
     };
-    const shown = Math.min(s.units.length, renderedAllyLimit);
-    for (let i = 0; i < shown; i++) draw(s.units[i], true);
+    for (const ally of visibleAllies(s.units)) draw(ally, true);
     s.enemies.forEach((u) => draw(u, false));
     const drops = this.groundDrops.clear();
     for (const item of s.drops) {

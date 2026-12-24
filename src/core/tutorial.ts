@@ -15,7 +15,7 @@ export function guidance(s: State): Guidance | null {
   if (s.best && s.result !== "lost" && !s.preparing) {
     const needHouse = !beds(s);
     const cost = needHouse ? buildCost(s, "house") : farmManager.cost;
-    if (goldValue(s.money) < cost) {
+    if (goldValue(s.money) < goldValue(cost)) {
       if (s.stock)
         return {
           target: "economy",

@@ -1,5 +1,5 @@
 import { purchasesPaused } from "./recovery";
-import { farmManager, methods, special } from "../content/rules";
+import { farmManager, methods, priceGrowth, special } from "../content/rules";
 import { nurseryNeeded, parentSeed, shortage } from "./village";
 import { housing, jobs, roads, plots, farm, crops } from "../content/rules";
 import { space } from "./estate";
@@ -28,8 +28,12 @@ export function hireCost(s: State, job: Job) {
         ? farmManager.cost
         : jobs[job].cost,
   );
-  const numerator = base * housing.rate.numerator ** count;
-  const denominator = housing.rate.denominator ** count;
+  const introductory = count > 2n ? 2n : count;
+  const numerator =
+    base *
+    housing.rate.numerator ** introductory *
+    priceGrowth.hire ** (count - introductory);
+  const denominator = housing.rate.denominator ** introductory;
   return goldAmount((numerator + denominator - 1n) / denominator);
 }
 export const jobName = (job: Job) =>

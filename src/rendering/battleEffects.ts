@@ -1,4 +1,5 @@
 import { displayGold } from "../core/gold";
+import { pixel } from "./art";
 import type Phaser from "phaser";
 import type { BattleImpact, BattlePoint } from "../core/battleEvents";
 
@@ -175,6 +176,21 @@ export class BattleEffects {
             .setVisible(fade < 1)
             .setAlpha((1 - fade) ** 2)
             .setY(to.y + fade * 5);
+        }
+        if (event.radius && impactAge >= 0 && impactAge < 480) {
+          const progress = impactAge / 480;
+          const radius =
+            (pixel(event.radius) - pixel(0)) * (0.6 + 0.4 * progress);
+          g.fillStyle(0xfa7456, 0.2 * (1 - progress)).fillCircle(
+            to.x,
+            to.y,
+            radius,
+          );
+          g.lineStyle(3, 0xffa169, 1 - progress).strokeCircle(
+            to.x,
+            to.y,
+            radius,
+          );
         }
         if (event.kind === "heal" && age < 520) {
           const progress = age / 520;

@@ -42,7 +42,7 @@ export function advanceLab(s: State) {
 }
 export function recipeInputs(k: Life): Requirement[] {
   const r = recipes[k];
-  const inputs: Requirement[] = [
+  const inputs: Exclude<Requirement, { resource: "gold" }>[] = [
     { resource: "stock", amount: r.stock },
     { resource: "slimeSoul", amount: r.souls },
     { resource: "parts", amount: r.parts },

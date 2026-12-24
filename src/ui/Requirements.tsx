@@ -79,9 +79,7 @@ export function Requirements({
         const { name, unit, source, route } = resources[input.resource];
         const missing = missingAmount(s, input);
         const link =
-          sources && missing > 0 && route && go && !links.has(route)
-            ? route
-            : null;
+          sources && missing && route && go && !links.has(route) ? route : null;
         if (link) links.add(link);
         return (
           <div className="requirement" key={input.resource}>
@@ -92,12 +90,12 @@ export function Requirements({
                 {input.resource === "gold"
                   ? displayGold(s.money)
                   : available(s, input.resource)}
-                {unit} / 必要 {input.amount}
+                {unit} / 必要 {displayGold(input.amount)}
                 {unit}
               </span>
-              {missing > 0 && (
+              {!!missing && (
                 <strong>
-                  不足 {missing}
+                  不足 {displayGold(missing)}
                   {unit}
                 </strong>
               )}

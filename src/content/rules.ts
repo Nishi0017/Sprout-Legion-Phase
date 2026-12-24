@@ -189,9 +189,15 @@ export const buildings = {
   store: { name: "倉庫", cost: 100 },
 };
 export type Building = keyof typeof buildings;
+export const priceGrowth = {
+  building: 4n,
+  land: 12n,
+  hire: 4n,
+  upgrade: 6n,
+  frontier: 12n,
+};
 export const economy = {
   land: 500,
-  landRate: 1.65,
   maxLots: 3,
   maxLevel: 3,
   storage: 30,
@@ -273,7 +279,7 @@ elements.push("水", "草", "火", "水", "草", "火", "水", "草", "火", "�
 export const lastStoryWave = waves.length;
 export const maxWave = Number.MAX_SAFE_INTEGER;
 
-type Wave = {
+export type Wave = {
   count: number;
   hp: number;
   damage: number;
@@ -286,6 +292,8 @@ const storyWaves: Wave[] = waves.map((wave, i) => ({
   ...wave,
   element: elements[i],
 }));
+export const maxWaveEnemies = 64;
+export const maxFieldMaterials = economy.buffer + maxWaveEnemies;
 let cachedWave: { number: number; definition: Wave } | undefined;
 
 export function legacyEnemyHP(wave: number) {
@@ -297,9 +305,8 @@ export function legacyEnemyHP(wave: number) {
   );
 }
 
-export function waveDefinition(wave: number): Wave {
+export function previousWaveDefinition(wave: number): Wave {
   if (wave <= lastStoryWave) return storyWaves[wave - 1];
-  if (cachedWave?.number === wave) return cachedWave.definition;
   const beyond = wave - lastStoryWave;
   const chapterGrowth = BigInt(Math.floor((beyond - 1) / chapterSize) + 1);
   const factor = 1n + chapterGrowth ** 6n;
@@ -323,6 +330,43 @@ export function waveDefinition(wave: number): Wave {
     bounty: (BigInt(base.bounty) * factor).toString(),
     bonus: (BigInt(base.bonus) * factor).toString(),
   };
+  return definition;
+}
+
+export function waveDefinition(wave: number): Wave {
+  if (wave <= lastStoryWave) return storyWaves[wave - 1];
+  if (cachedWave?.number === wave) return cachedWave.definition;
+  const beyond = wave - lastStoryWave - 1;
+  const chapter = Math.floor(beyond / chapterSize);
+  const stage = beyond % chapterSize;
+  const base = storyWaves[chapterSize + stage];
+  const boss = bossWave(wave);
+  const size = Math.min(maxWaveEnemies, 5 + Math.floor(beyond / 2));
+  // Exponential growth through the playable combat range. The bounded exponent
+  // keeps save validation and previews cheap even at synthetic maxWave fixtures.
+  const multiplier =
+    4n ** BigInt(Math.min(chapter, 56)) * (1n + (BigInt(chapter) + 1n) ** 6n);
+  const definition = {
+    ...base,
+    count: boss ? 1 + Math.floor((size - 5) / 2) : size,
+    hp: Math.min(
+      maxWave,
+      Math.round(
+        (boss ? 525 : 72) * 1.82 ** chapter * (boss ? 1 : 1 + stage * 0.065),
+      ),
+    ),
+    damage: Math.min(
+      maxWave,
+      Math.round(
+        (boss ? 25 : 13) * 1.68 ** chapter * (boss ? 1 : 1 + stage * 0.037),
+      ),
+    ),
+    bounty: (BigInt(base.bounty) * multiplier).toString(),
+    bonus: (BigInt(base.bonus) * multiplier).toString(),
+  };
   cachedWave = { number: wave, definition };
   return definition;
 }
+
+export const fieldCapacity = (wave: number) =>
+  economy.buffer + (wave > lastStoryWave ? waveDefinition(wave).count : 0);

@@ -1,7 +1,7 @@
 import { enemies, type EnemyKind } from "../content/enemies";
 import { skillIds } from "../content/skills";
 import { plotTask } from "../core/workers";
-import { frontier, maxAllyHP } from "../core/frontier";
+import { frontier, maxAllyHP, previousAllyHP } from "../core/frontier";
 import { lifetimeBonus, lifetimeTicks } from "../core/allies";
 import { goldValue, previousGoldTotal } from "../core/gold";
 import { farmJobs } from "../content/rules";
@@ -41,12 +41,12 @@ import {
   legacyEnemyHP,
   stepMs,
   lastStoryWave,
-  waveDefinition,
+  maxFieldMaterials,
   waveDelay,
   gate,
 } from "../content/rules";
 import { layout } from "../core/estate";
-import { nextBattle, type State } from "../core/game";
+import { battleDefinition, nextBattle, type State } from "../core/game";
 const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
 const species = z.enum(Object.keys(fighters) as Species[]);
@@ -218,6 +218,7 @@ const state = z.object({
   best: int.max(maxWave),
   gateHP: int.max(gate.hp),
   result: z.enum(["idle", "fight", "won", "lost"]),
+  legacyBattle: z.literal(true).optional(),
   repeat: z.boolean(),
   clock: int,
   notice: z.string(),
@@ -233,7 +234,7 @@ const state = z.object({
     .default(defaultRecovery),
   lastCleared: int.default(0),
 });
-export const saveVersion = 5;
+export const saveVersion = 6;
 export type Save = {
   version: typeof saveVersion;
   savedAt: number;
@@ -253,6 +254,7 @@ export function decode(raw: string): Save {
         z.literal(2),
         z.literal(3),
         z.literal(4),
+        z.literal(5),
         z.literal(saveVersion),
       ]),
       savedAt: int,
@@ -272,6 +274,8 @@ export function decode(raw: string): Save {
       automationReached: stats?.automationReached ?? hasFullStaff,
     },
   };
+  if (data.version < 6 && s.result === "fight" && s.wave > lastStoryWave)
+    s.legacyBattle = true;
   const allies = [
     ...s.sites.flatMap((b) => (b.batch?.parent ? [b.batch.parent] : [])),
     ...s.units,
@@ -367,8 +371,10 @@ export function decode(raw: string): Save {
     (s.recovery.mode === "fallback" && !s.best) ||
     s.lastCleared > s.best ||
     (s.result === "fight") !== !!s.enemies.length ||
-    s.enemies.length > waveDefinition(s.wave).count ||
-    groundMaterials(s) + loot + s.enemies.length > economy.buffer ||
+    (s.legacyBattle && (s.result !== "fight" || s.wave <= lastStoryWave)) ||
+    s.enemies.length > battleDefinition(s).count ||
+    groundMaterials(s) + loot + s.enemies.length >
+      (data.version < 6 ? economy.buffer : maxFieldMaterials) ||
     s.sites.filter((b) => b.kind === "bed").length !== plots.length ||
     s.plots.some(
       (p) =>
@@ -396,18 +402,22 @@ export function decode(raw: string): Save {
     throw Error("無効な経路");
   for (const ally of allies) {
     ally.expires ??= s.clock + lifetimeTicks(s, ally.crop);
-    if (data.version < 4) ally.hp = Math.min(ally.hp, maxAllyHP(s, ally.crop));
+    if (data.version < 6 && s.frontierLevel > 0) {
+      const wounds = Math.max(0, previousAllyHP(s, ally.crop) - ally.hp);
+      ally.hp = maxAllyHP(s, ally.crop) - wounds;
+    } else if (data.version < 4)
+      ally.hp = Math.min(ally.hp, maxAllyHP(s, ally.crop));
   }
   if (data.version < 4 && s.wave > lastStoryWave) {
     const previousHP = legacyEnemyHP(s.wave);
-    const currentHP = waveDefinition(s.wave).hp;
+    const currentHP = battleDefinition(s).hp;
     for (const enemy of s.enemies)
       enemy.hp = Math.max(
         1,
         Math.round(currentHP * Math.min(1, enemy.hp / previousHP)),
       );
   }
-  if (data.version < saveVersion) {
+  if (data.version < 5) {
     const previousKills = Object.values(s.stats.kills).reduce(
       (total, count) => total + count,
       0,

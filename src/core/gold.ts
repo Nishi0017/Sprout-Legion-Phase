@@ -10,6 +10,9 @@ export function goldAmount(value: bigint): Gold {
   return Number.isSafeInteger(number) ? number : value.toString();
 }
 
+export const escalatingCost = (base: GoldInput, rate: bigint, steps: number) =>
+  goldAmount(goldValue(base) * rate ** BigInt(Math.max(0, steps)));
+
 export function displayGold(value: GoldInput) {
   const text = String(value);
   const negative = text.startsWith("-");

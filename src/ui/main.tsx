@@ -1,4 +1,4 @@
-import { enemies } from "../content/enemies";
+import { enemies, enemyArea, enemyHP } from "../content/enemies";
 import { displayGold } from "../core/gold";
 import { lifetimeRange } from "../core/allies";
 import { purchasesPaused, recoveryWave } from "../core/recovery";
@@ -15,9 +15,9 @@ import { collectionFull } from "../core/drops";
 import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
 import { beds, residents } from "../core/estate";
-import { full, nextBattle } from "../core/game";
+import { battleDefinition, full, nextBattle } from "../core/game";
 import { WaveTrack } from "./WaveTrack";
-import { bossWave, waveLabel, waveDefinition } from "../content/rules";
+import { bossWave, lastStoryWave, waveLabel } from "../content/rules";
 import Phaser from "phaser";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
@@ -190,7 +190,9 @@ const snapshot = () =>
     s.units.length,
     s.gateHP,
     s.enemies.length,
-    bossWave(s.wave) ? s.enemies[0]?.hp : null,
+    bossWave(s.wave)
+      ? s.enemies.find((enemy) => !enemy.enemy || enemy.enemy === "warden")?.hp
+      : null,
     visibleReward(),
     s.result,
     s.preparing,
@@ -364,8 +366,13 @@ function App() {
   const guide = guidance(s);
   const reward = visibleReward();
   const boss =
-    bossWave(s.wave) && s.result === "fight" ? s.enemies[0] : undefined;
-  const bossHP = boss ? waveDefinition(s.wave).hp : 0;
+    bossWave(s.wave) && s.result === "fight"
+      ? s.enemies.find(
+          (enemy) => enemy.enemy === "warden" || enemy.enemy === undefined,
+        )
+      : undefined;
+  const def = battleDefinition(s);
+  const bossHP = boss ? enemyHP(def, s.wave, "warden") : 0;
   const mark = (target: string) =>
     guide?.target === target ? "suggest" : undefined;
   const plan = s.plots[0].plan;
@@ -650,12 +657,19 @@ function App() {
                 ),
               ].join("・")}
             >
-              {bossWave(s.wave) ? "ボス " : ""}・{" "}
-              {waveDefinition(s.wave).element}属性　門 {s.gateHP}/{gate.hp}
+              {bossWave(s.wave) ? "ボス " : ""}・ {def.element}属性　門{" "}
+              {s.gateHP}/{gate.hp}
               　移動 {s.units.filter((u) => u.x < gate.x).length}　敵{" "}
-              {s.enemies.length}
+              {s.result === "idle" ? def.count : s.enemies.length}
             </small>
           </h2>
+          {((s.result === "idle" && s.wave > lastStoryWave + 1) ||
+            (!s.legacyBattle &&
+              s.enemies.some(
+                (enemy) => enemy.enemy && enemyArea(enemy.enemy, s.wave),
+              ))) && (
+            <small className="area-attack-warning">範囲攻撃あり</small>
+          )}
           {boss && (
             <label className="boss-health" title={`${boss.hp} / ${bossHP}`}>
               ボス HP {compactCombat.format(boss.hp)}/

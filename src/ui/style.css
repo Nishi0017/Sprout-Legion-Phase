@@ -675,6 +675,11 @@ button:focus-visible {
 .repeat-reward {
   border-color: #476365;
 }
+.area-attack-warning {
+  display: block;
+  margin: 0 0 4px;
+  color: #ffbb9c;
+}
 .boss-health {
   display: flex;
   align-items: center;

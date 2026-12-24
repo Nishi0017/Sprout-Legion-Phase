@@ -22,7 +22,7 @@ export function Staff({
         <div className="row">
           <span>雇用には住宅が必要です</span>
           <button onClick={buildHouse}>
-            住宅を建てる {buildCost(s, "house")} G
+            住宅を建てる {displayGold(buildCost(s, "house"))} G
           </button>
         </div>
       )}

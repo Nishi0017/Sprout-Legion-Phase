@@ -1,4 +1,4 @@
-import { goldValue } from "./gold";
+import { goldAmount, goldValue, type Gold } from "./gold";
 import type { State } from "./game";
 
 export type Resource =
@@ -11,10 +11,9 @@ export type Resource =
   | "fluid"
   | "slimeSoul";
 
-export type Requirement = {
-  resource: Resource;
-  amount: number;
-};
+export type Requirement =
+  | { resource: "gold"; amount: Gold }
+  | { resource: Exclude<Resource, "gold">; amount: number };
 
 export function available(s: State, resource: Resource): number | string {
   switch (resource) {
@@ -32,11 +31,9 @@ export function available(s: State, resource: Resource): number | string {
 }
 
 export function missingAmount(s: State, needed: Requirement) {
-  const total = needed.amount;
-  const owned = available(s, needed.resource);
-  if (typeof owned === "string") {
-    const deficit = goldValue(total) - goldValue(owned);
-    return deficit > 0 ? Number(deficit) : 0;
+  if (needed.resource === "gold") {
+    const deficit = goldValue(needed.amount) - goldValue(s.money);
+    return deficit > 0 ? goldAmount(deficit) : 0;
   }
-  return Math.max(0, total - owned);
+  return Math.max(0, needed.amount - Number(available(s, needed.resource)));
 }

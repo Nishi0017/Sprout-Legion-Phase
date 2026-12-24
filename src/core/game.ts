@@ -1,12 +1,15 @@
 import {
   enemies,
   enemyKind,
+  enemyHP,
+  enemyDamage,
+  enemyArea,
   combatValue,
   type EnemyKind,
 } from "../content/enemies";
 import type { SkillId } from "../content/skills";
 import { hasSkill, unlockSkill } from "./skills";
-import { maxAllyHP, studyFrontier } from "./frontier";
+import { frontierFactor, maxAllyHP, studyFrontier } from "./frontier";
 import { expireAllies, newAlly } from "./allies";
 import {
   defaultRecovery,
@@ -60,6 +63,10 @@ import {
   type Crop,
   foe,
   waveDefinition,
+  previousWaveDefinition,
+  fieldCapacity,
+  maxFieldMaterials,
+  lastStoryWave,
   maxWave,
   waveDelay,
   gate,
@@ -117,6 +124,7 @@ export type State = ReturnType<typeof village> &
     plots: ReturnType<typeof bed>[];
     units: Unit[];
     enemies: Unit[];
+    legacyBattle?: true;
     nextId: number;
     wave: number;
     best: number;
@@ -174,8 +182,20 @@ export function rescue(s: State) {
 function unit(s: State, x: number, y: number, hp: number): Unit {
   return { crop: "slime", id: s.nextId++, x, y, hp, cool: 0, hit: 0 };
 }
-export function full(s: State, w: number) {
-  return groundMaterials(s) + waveDefinition(w).count > economy.buffer;
+export function battleDefinition(s: State) {
+  return s.legacyBattle
+    ? previousWaveDefinition(s.wave)
+    : waveDefinition(s.wave);
+}
+export function full(s: State, w: number, reserved = 0) {
+  const pending = groundMaterials(s) + waveDefinition(w).count;
+  return (
+    pending > fieldCapacity(w) ||
+    pending + reserved >
+      (w <= lastStoryWave && reserved <= economy.buffer
+        ? economy.buffer
+        : maxFieldMaterials)
+  );
 }
 export function nextBattle(s: State) {
   return s.repeat ? s.wave : s.wave < maxWave ? s.wave + 1 : null;
@@ -183,6 +203,7 @@ export function nextBattle(s: State) {
 function begin(s: State, w: number) {
   if (full(s, w))
     return "戦場の素材枠不足。素材を回収するか、消えるまでお待ちください";
+  delete s.legacyBattle;
   s.wave = w;
   s.gateHP = gate.hp;
   s.result = "fight";
@@ -194,9 +215,11 @@ function begin(s: State, w: number) {
     return {
       ...unit(
         s,
-        foe.spawn + i * foe.spacing,
-        gate.y,
-        combatValue(def.hp, enemies[enemy].hp),
+        def.count <= 5
+          ? foe.spawn + i * foe.spacing
+          : foe.spawn + Math.floor(i / 8) * 1.25,
+        def.count <= 5 ? gate.y : gate.y + ((i % 8) - 3.5) * 0.42,
+        enemyHP(def, w, enemy),
       ),
       enemy,
     };
@@ -403,6 +426,7 @@ export function command(
       s.wave = 1;
       s.result = "idle";
       s.enemies = [];
+      delete s.legacyBattle;
       s.restart = 0;
       s.gateHP = gate.hp;
       s.preparing = false;
@@ -455,6 +479,23 @@ function hit(u: Unit, damage: number) {
   u.hp = Math.max(0, u.hp - damage);
   u.hit = 3;
   return before - u.hp;
+}
+function enemyHit(s: State, target: Unit, attack: number, element: string) {
+  const damage = hit(
+    target,
+    Math.min(
+      maxWave,
+      Math.max(
+        1,
+        Math.floor(attack * multiplier(element, affinity[target.crop])),
+      ),
+    ),
+  );
+  if (!target.hp) {
+    s.souls[target.crop]++;
+    s.fallen++;
+  }
+  return damage;
 }
 function walk(u: Unit, x: number, y: number, speed: number) {
   const dist = Math.hypot(x - u.x, y - u.y);
@@ -576,7 +617,7 @@ export function tick(
           : null;
     if (wave && begin(s, wave)) s.restart = 1;
   }
-  const def = waveDefinition(s.wave);
+  const def = battleDefinition(s);
   for (const u of [...s.units, ...s.enemies]) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
@@ -584,6 +625,7 @@ export function tick(
   const present = (crop: Species) =>
     s.units.some((u) => u.crop === crop && u.x >= gate.x && u.hp > 0);
   const boost = present("forge") ? labRules.boost : 0;
+  const strength = frontierFactor(s.frontierLevel);
   const thornBoost = hasSkill(s, "thornVolley") ? 2 : 0;
   const tanks = s.units.filter(
     (u) => fighters[u.crop].role === "タンク" && u.x >= gate.x,
@@ -630,15 +672,19 @@ export function tick(
       const elementFactor = multiplier(affinity[u.crop], def.element);
       const damage = hit(
         e,
-        Math.max(
-          1,
-          Math.floor(
-            (stats.damage +
-              (u.crop === "thorn" ? thornBoost : 0) +
-              s.power +
-              s.frontierLevel +
-              boost) *
-              elementFactor,
+        Math.min(
+          maxWave,
+          Math.max(
+            1,
+            Math.floor(
+              (stats.damage +
+                (u.crop === "thorn" ? thornBoost : 0) +
+                s.power +
+                s.frontierLevel +
+                boost) *
+                strength *
+                elementFactor,
+            ),
           ),
         ),
       );
@@ -663,8 +709,11 @@ export function tick(
   if (s.result !== "fight") return;
   s.enemies = s.enemies.filter((e) => e.hp);
   for (const e of s.enemies) {
-    const profile = enemies[e.enemy ?? "sprig"];
-    const attack = combatValue(def.damage, profile.damage);
+    const kind = e.enemy ?? "sprig";
+    const profile = enemies[kind];
+    const attack = s.legacyBattle
+      ? combatValue(def.damage, profile.damage)
+      : enemyDamage(def, s.wave, kind);
     const guard = nearest(
       e,
       tanks,
@@ -675,25 +724,30 @@ export function tick(
     if (Math.abs(e.x - x) > profile.range) approach(e, x, profile.speed);
     else if (!e.cool) {
       if (target) {
-        const damage = hit(
-          target,
-          Math.max(
-            1,
-            Math.floor(
-              (attack - (present("mist") ? labRules.weak : 0)) *
-                multiplier(def.element, affinity[target.crop]),
-            ),
-          ),
-        );
-        if (!target.hp) {
-          s.souls[target.crop]++;
-          s.fallen++;
-        }
+        const weakness = present("mist") ? labRules.weak : 0;
+        const area = s.legacyBattle ? undefined : enemyArea(kind, s.wave);
+        const damage = enemyHit(s, target, attack - weakness, def.element);
+        if (area)
+          for (const other of s.units)
+            if (
+              other !== target &&
+              other.hp > 0 &&
+              other.x >= gate.x &&
+              (target.x - other.x) ** 2 + (target.y - other.y) ** 2 <=
+                area.radius ** 2
+            )
+              enemyHit(
+                s,
+                other,
+                (attack - weakness) * area.falloff,
+                def.element,
+              );
         show?.({
           kind: "damage",
           from: battlePoint(e),
           to: battlePoint(target),
           amount: damage,
+          radius: area?.radius,
           ranged: profile.range > 1,
           defeated: !target.hp,
         });
@@ -714,11 +768,13 @@ export function tick(
   s.units = s.units.filter((u) => u.hp);
   if (!s.gateHP) {
     s.enemies = [];
+    delete s.legacyBattle;
     if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "lost";
     s.preparing = true;
     s.restart = recoveryWave(s) ? waveDelay : 0;
   } else if (!s.enemies.length) {
+    delete s.legacyBattle;
     if (s.tutorial !== "skip" && s.workers.length) s.tutorial = "done";
     else if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "won";

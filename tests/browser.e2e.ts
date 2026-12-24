@@ -1,6 +1,7 @@
 import { eras, labRules, research as eraResearch } from "../src/content/life";
 import { stepMs } from "../src/content/rules";
 import { test, expect, type Page } from "@playwright/test";
+import { newAlly } from "../src/core/allies";
 import { command, initial } from "../src/core/game";
 import { encode } from "../src/persistence/save";
 const eraButton = (index: number) =>
@@ -1674,15 +1675,15 @@ test("スマホで第3章を選び、大きな資金から継続軍団研究を�
   await expect(page.locator(".waveDots li")).toHaveCount(10);
   await tap("経営");
   await tap("研究");
-  await tap("研究 2000 G");
-  await tap("研究 32000 G");
+  await tap("研究 4000 G");
+  await tap("研究 48000 G");
   await expect(
     page.getByRole("heading", { name: /継続軍団研究/ }),
   ).toContainText("Lv.2");
   const stored = await page.evaluate(
     () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
   );
-  expect(stored.money).toBe((10n ** 100n - 34000n).toString());
+  expect(stored.money).toBe((10n ** 100n - 52000n).toString());
   expect(stored.frontierLevel).toBe(2);
   await page.reload();
   await expect(page.locator(".waveLabel")).toHaveText("Wave 3-1");
@@ -1691,6 +1692,87 @@ test("スマホで第3章を選び、大きな資金から継続軍団研究を�
   );
   await page.close();
 });
+
+for (const mobile of [false, true]) {
+  test(`${mobile ? "スマホ" : "PC"}で大軍の収穫個体を描画し、後半Waveの群れを表示する`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      hasTouch: mobile,
+      reducedMotion: "reduce",
+      viewport: mobile
+        ? { width: 360, height: 740 }
+        : { width: 1280, height: 820 },
+    });
+    const s = initial();
+    s.best = 50;
+    s.tutorial = "skip";
+    command(s, { type: "selectWave", wave: 51 });
+    for (let i = 0; i < 140; i++) s.units.push(newAlly(s, "slime", 8, 4));
+    s.plots[0].stage = "ready";
+    await page.addInitScript(
+      (raw) => {
+        const key = "sprout-legion.save";
+        if (!localStorage.getItem(key)) {
+          const save = JSON.parse(raw);
+          save.savedAt = Date.now();
+          localStorage.setItem(key, JSON.stringify(save));
+        }
+      },
+      encode(s, 0),
+    );
+    await page.goto("/");
+    const press = (name: string) => {
+      const button = page.getByRole("button", { name, exact: true });
+      return mobile ? button.tap() : button.click();
+    };
+    await press("農場");
+    await press("収穫");
+    const canvas = page.locator("#world canvas");
+    const drawInTransit = () =>
+      canvas.evaluate((el, phone) => {
+        const source = el as HTMLCanvasElement;
+        const zoom = source.height / 256;
+        const left = phone ? source.width / 2 - 128 * zoom : 0;
+        const sample = document.createElement("canvas");
+        sample.width = 68;
+        sample.height = 36;
+        const ctx = sample.getContext("2d", { willReadFrequently: true })!;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          source,
+          left + 145 * zoom,
+          102 * zoom,
+          68 * zoom,
+          36 * zoom,
+          0,
+          0,
+          68,
+          36,
+        );
+        const colors = ctx.getImageData(0, 0, 68, 36).data;
+        for (let offset = 0; offset < colors.length; offset += 4) {
+          if (
+            colors[offset] === 178 &&
+            colors[offset + 1] === 233 &&
+            colors[offset + 2] === 94
+          )
+            return true;
+        }
+        return false;
+      }, mobile);
+    expect(await drawInTransit()).toBe(false);
+    await tapFarmTile(page, 27, mobile);
+    await expect.poll(drawInTransit, { intervals: [80, 80, 120] }).toBe(true);
+    await expect(page.locator("header")).toContainText("軍団 141 体");
+    await expect(page.locator(".waveLabel")).toHaveText("Wave 6-1");
+    await expect(page.getByText("範囲攻撃あり")).toBeVisible();
+    await press("出撃");
+    await expect(page.locator("footer")).toContainText(/敵\s*20/);
+    await expect(page.getByText("範囲攻撃あり")).toBeVisible();
+    await page.close();
+  });
+}
 
 test("非常に先のWaveでも離席の候補を有限に表示し、通算番号で選べる", async ({
   page,

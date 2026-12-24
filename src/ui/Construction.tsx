@@ -2,10 +2,12 @@ import { useLayoutEffect, useState } from "react";
 import { buildings, economy, special, type Building } from "../content/rules";
 import {
   buildCost,
+  buildingUpgradeCost,
   placementError,
   price,
   type Placement,
 } from "../core/estate";
+import { displayGold } from "../core/gold";
 import { missingAmount } from "../core/requirements";
 import type { command, State } from "../core/game";
 import type { MapScene } from "../rendering/map";
@@ -50,8 +52,8 @@ export function Construction({
         })
       : 0;
   const costHint =
-    error === "資金が不足しています" && missing > 0
-      ? `${error}（不足 ${missing} G）`
+    error === "資金が不足しています" && missing
+      ? `${error}（不足 ${displayGold(missing)} G）`
       : error;
   const farmTile = tile !== null && tile >= 0 && tile < state.lots * 64;
   const position = farmTile
@@ -117,7 +119,8 @@ export function Construction({
               aria-pressed={!!tool && "kind" in tool && tool.kind === building}
               onClick={() => choose({ kind: building })}
             >
-              {buildings[building].name} {buildCost(state, building)} G
+              {buildings[building].name}{" "}
+              {displayGold(buildCost(state, building))} G
             </button>
           ))}
       </div>
@@ -172,7 +175,7 @@ export function Construction({
                       );
                   }}
                 >
-                  強化 {buildings[site.kind].cost * site.level} G
+                  強化 {displayGold(buildingUpgradeCost(site))} G
                 </button>
               )}
               <button
@@ -191,7 +194,7 @@ export function Construction({
                   setFeedback("南の土地を購入しました");
               }}
             >
-              南の土地を購入 {price(state)} G
+              南の土地を購入 {displayGold(price(state))} G
             </button>
           ) : null}
         </div>

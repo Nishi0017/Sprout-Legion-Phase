@@ -9,7 +9,7 @@ import { funds } from "./statistics";
 import { lab } from "./life";
 import { batch, type Batch } from "./village";
 import { special } from "../content/rules";
-import { goldValue } from "./gold";
+import { escalatingCost, goldValue, type Gold } from "./gold";
 import {
   buildings,
   type Building,
@@ -17,6 +17,7 @@ import {
   economy as rule,
   housing,
   plots,
+  priceGrowth,
   roads,
   upgrades,
 } from "../content/rules";
@@ -94,10 +95,25 @@ export const point = (tile: number) => [tile % 8, Math.floor(tile / 8)];
 export const level = (s: State, kind: Building) =>
   s.sites.reduce((n, b) => n + (b.kind === kind ? b.level : 0), 0);
 export const beds = (s: State) => level(s, "house") * housing.beds;
-export const buildCost = (s: State, kind: Building) =>
-  kind === "house" && !beds(s) ? housing.firstCost : buildings[kind].cost;
+export function buildCost(s: State, kind: Building) {
+  const count = s.sites.filter((b) => b.kind === kind).length;
+  if (kind === "house" && !count) return housing.firstCost;
+  // Keep the introductory stock of four beds and routine roads affordable.
+  const starter = kind === "bed" ? 5 : kind === "house" ? 1 : 0;
+  return escalatingCost(
+    buildings[kind].cost,
+    priceGrowth.building,
+    kind === "road" ? 0 : count - starter,
+  );
+}
 export const price = (s: State) =>
-  Math.ceil(rule.land * rule.landRate ** (s.lots - 1));
+  escalatingCost(rule.land, priceGrowth.land, s.lots - 1);
+export const buildingUpgradeCost = (site: Structure) =>
+  escalatingCost(
+    buildings[site.kind].cost,
+    priceGrowth.upgrade,
+    site.level - 1,
+  );
 export const stockLimit = (s: State) => level(s, "store") * rule.storage;
 export const holdLimit = (s: State) => level(s, "store") * rule.held;
 export function entrance(s: State) {
@@ -153,7 +169,7 @@ export function layout(s: State, legacyHousing = false) {
   return "";
 }
 export const upgradeCost = (s: State, key: keyof typeof upgrades) =>
-  upgrades[key].cost * (1 + s[key]);
+  escalatingCost(upgrades[key].cost, priceGrowth.upgrade, s[key]);
 
 export function manage(s: State, a: Management): string {
   const money = goldValue(s.money);
@@ -181,7 +197,7 @@ export function manage(s: State, a: Management): string {
     if (!Object.hasOwn(upgrades, a.key) || s[a.key] >= rule.maxLevel)
       return "研究上限です";
     const cost = upgradeCost(s, a.key);
-    if (money < cost) return "研究資金が不足しています";
+    if (money < goldValue(cost)) return "研究資金が不足しています";
     funds(s, "research", cost);
     s[a.key]++;
     return "";
@@ -230,7 +246,7 @@ function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
     }),
     stats: commit ? structuredClone(s.stats) : s.stats,
   };
-  let cost = 0;
+  let cost: Gold = 0;
   if (a.type === "land") {
     if (s.lots >= rule.maxLots) return "拡張上限です";
     cost = price(s);
@@ -261,7 +277,8 @@ function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
       const p = next.plots.find((p) => p.tile === a.tile);
       if (a.type === "level") {
         if (site.level >= rule.maxLevel) return "最大レベルです";
-        cost = buildings[site.kind].cost * site.level++;
+        cost = buildingUpgradeCost(site);
+        site.level++;
       } else if (a.type === "move") {
         if (!vacant(a.to)) return "移動先が使えません";
         site.tile = a.to;
@@ -292,7 +309,7 @@ function changeLayout(s: State, a: LayoutAction, commit: boolean): string {
       }
     }
   }
-  if (money < cost) return "資金が不足しています";
+  if (money < goldValue(cost)) return "資金が不足しています";
   const error = layout(next);
   if (error) return error;
   if (commit) {

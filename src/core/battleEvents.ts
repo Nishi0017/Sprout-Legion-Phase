@@ -17,6 +17,7 @@ export type BattleImpact = {
   to: BattlePoint;
   amount: number;
   ranged?: boolean;
+  radius?: number;
   advantage?: boolean;
   defeated?: boolean;
   gold?: Gold;
