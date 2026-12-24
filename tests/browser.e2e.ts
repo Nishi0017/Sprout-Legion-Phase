@@ -1,6 +1,6 @@
 import { eras, labRules, research as eraResearch } from "../src/content/life";
 import { stepMs } from "../src/content/rules";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { command, initial } from "../src/core/game";
 import { encode } from "../src/persistence/save";
 const eraButton = (index: number) =>
@@ -27,7 +27,7 @@ for (const mobile of [false, true]) {
       const box = (await canvas.boundingBox())!;
       const zoom = box.height / 256;
       const x = box.x + (mobile ? box.width / 2 - 16 * zoom : 112 * zoom);
-      const y = box.y + 112 * zoom;
+      const y = box.y + 80 * zoom;
       const tap = async () => {
         const current = (await canvas.boundingBox())!;
         const scale = current.height / 256;
@@ -1138,89 +1138,195 @@ test("離席ワーカーで収穫したモンスターと統計がスマホで�
   }
 });
 
+type Spot = { x: number; y: number };
+
+async function strokeInput(page: Page, mobile: boolean) {
+  const cdp = mobile ? await page.context().newCDPSession(page) : null;
+  const touch = (
+    type: "touchStart" | "touchMove" | "touchEnd",
+    touchPoints: Spot[],
+  ) => cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const down = async (start: Spot) => {
+    if (mobile) await touch("touchStart", [start]);
+    else {
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+    }
+  };
+  const move = (next: Spot) =>
+    mobile ? touch("touchMove", [next]) : page.mouse.move(next.x, next.y);
+  const up = () => (mobile ? touch("touchEnd", []) : page.mouse.up());
+  const sweep = async ([start, ...rest]: Spot[]) => {
+    await down(start);
+    for (const next of rest) await move(next);
+    await up();
+  };
+  return { down, move, up, sweep, touch };
+}
+
+const savedState = (page: Page) =>
+  page.evaluate(
+    () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
+  );
+
 for (const mobile of [false, true]) {
-  test(`${mobile ? "スマホ" : "PC"}でおまかせ栽培をなぞり、畑ごとに一度だけ作業`, async ({
+  const device = mobile ? "スマホ" : "PC";
+  for (const automatic of [true, false]) {
+    const mode = automatic ? "おまかせ" : "種まき・水やり・収穫";
+    test(`${device}で${mode}をなぞり、離す前から通過した畑だけ作業する`, async ({
+      browser,
+    }) => {
+      const page = await browser.newPage({
+        hasTouch: mobile,
+        viewport: mobile
+          ? { width: 360, height: 740 }
+          : { width: 1280, height: 820 },
+      });
+      await page.goto("/");
+      const canvas = page.locator("#world canvas");
+      await expect(canvas).toBeVisible();
+      const press = (name: string) => {
+        const button = page.getByRole("button", { name, exact: true });
+        return mobile ? button.tap() : button.click();
+      };
+      await press(automatic ? "おまかせ" : "種まき");
+      const box = (await canvas.boundingBox())!;
+      const zoom = box.height / 256;
+      const center = (col: number, row: number) => ({
+        x:
+          box.x +
+          (mobile
+            ? box.width / 2 + (col - 3.5) * 32 * zoom
+            : (16 + col * 32) * zoom),
+        y: box.y + (16 + row * 32) * zoom,
+      });
+      const beds = [center(3, 3), center(4, 3), center(4, 4), center(3, 4)];
+      const input = await strokeInput(page, mobile);
+      const route = [...beds, beds[0]];
+      if (mobile && automatic) {
+        // An immediate pinch from a bed does not start work.
+        await input.down(beds[0]);
+        await input.touch("touchStart", [beds[0], beds[2]]);
+        await input.touch("touchMove", [beds[1], beds[2]]);
+        await input.up();
+        expect((await savedState(page)).money).toBe("50");
+        await press("農場");
+      }
+      await input.down(beds[0]);
+      await input.move(beds[1]);
+      await input.move(beds[2]);
+      await expect.poll(async () => (await savedState(page)).money).toBe("47");
+      await input.move(beds[1]);
+      await input.move(beds[0]);
+      expect((await savedState(page)).money).toBe("47");
+      if (mobile && automatic) {
+        // Switching to pinch keeps the three completed jobs and stops the stroke.
+        await input.touch("touchStart", [beds[0], beds[2]]);
+        await input.touch("touchMove", [beds[3], beds[2]]);
+      }
+      await input.up();
+      expect((await savedState(page)).money).toBe("47");
+      if (mobile && automatic) await press("農場");
+      await input.sweep([beds[3]]);
+      expect((await savedState(page)).money).toBe("46");
+
+      if (!automatic) await press("水やり");
+      await input.sweep(route);
+      expect(
+        (await savedState(page)).plots.map(
+          (plot: { stage: string }) => plot.stage,
+        ),
+      ).toEqual(Array(4).fill("wet"));
+      if (automatic) {
+        await input.sweep([beds[0]]);
+        await expect(page.getByRole("status")).toContainText("あと約");
+        await expect(page.getByRole("status")).toContainText("なぞって収穫", {
+          timeout: 10000,
+        });
+      } else {
+        await expect(page.getByRole("status")).toContainText("黄色い枠の仲間", {
+          timeout: 10000,
+        });
+        await press("収穫");
+      }
+      await input.down(beds[0]);
+      for (const bed of route.slice(1)) await input.move(bed);
+      await expect(page.locator("header")).toContainText("軍団 4/12");
+      await input.up();
+      const saved = await savedState(page);
+      expect(saved.money).toBe("46");
+      expect(saved.stats.produced.slime).toBe(4);
+      expect(saved.plots.map((plot: { stage: string }) => plot.stage)).toEqual(
+        Array(4).fill("empty"),
+      );
+      await page.close();
+    });
+  }
+
+  test(`${device}で敵素材と魂をなぞって回収し、満杯になった時点で止まる`, async ({
     browser,
   }) => {
     const page = await browser.newPage({
       hasTouch: mobile,
       viewport: mobile
-        ? { width: 360, height: 740 }
+        ? { width: 390, height: 844 }
         : { width: 1280, height: 820 },
     });
+    const game = initial();
+    game.tutorial = "skip";
+    game.stock = 29;
+    game.drops = [
+      { id: game.nextId++, x: 13, y: 5, soul: "slime", expires: 300 },
+      { id: game.nextId++, x: 12, y: 4, soul: null, expires: 300 },
+      { id: game.nextId++, x: 13, y: 4, soul: null, expires: 300 },
+      { id: game.nextId++, x: 13, y: 3, soul: "slime", expires: 300 },
+    ];
+    await page.addInitScript(
+      (raw) => {
+        const key = "sprout-legion.save";
+        if (!localStorage.getItem(key)) {
+          const save = JSON.parse(raw);
+          save.savedAt = Date.now();
+          localStorage.setItem(key, JSON.stringify(save));
+        }
+      },
+      encode(game, 0),
+    );
     await page.goto("/");
-    const canvas = page.locator("#world canvas");
-    await expect(canvas).toBeVisible();
-    const auto = page.getByRole("button", { name: "おまかせ", exact: true });
-    if (mobile) await auto.tap();
-    else await auto.click();
-
-    const box = (await canvas.boundingBox())!;
-    const zoom = box.height / 256;
-    const center = (col: number, row: number) => ({
-      x:
-        box.x +
-        (mobile
-          ? box.width / 2 + (col - 3.5) * 32 * zoom
-          : (16 + col * 32) * zoom),
-      y: box.y + (16 + row * 32) * zoom,
-    });
-    const beds = [center(3, 3), center(4, 3), center(4, 4), center(3, 4)];
-    const cdp = mobile ? await page.context().newCDPSession(page) : null;
-    type Spot = { x: number; y: number };
-    const touch = (
-      type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
-      touchPoints: Spot[],
-    ) => cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
-    const sweep = async (path: Spot[]) => {
-      const [start, ...rest] = path;
-      if (mobile) {
-        await touch("touchStart", [start]);
-        for (const next of rest) await touch("touchMove", [next]);
-        await touch("touchEnd", []);
-      } else {
-        await page.mouse.move(start.x, start.y);
-        await page.mouse.down();
-        for (const next of rest) await page.mouse.move(next.x, next.y);
-        await page.mouse.up();
-      }
+    const press = (name: string) => {
+      const button = page.getByRole("button", { name, exact: true });
+      return mobile ? button.tap() : button.click();
     };
-    const state = () =>
-      page.evaluate(
-        () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
-      );
-    if (mobile) {
-      await touch("touchStart", [beds[0]]);
-      await touch("touchMove", [beds[1]]);
-      await touch("touchStart", [beds[1], beds[2]]);
-      await touch("touchMove", [beds[0], beds[2]]);
-      await touch("touchEnd", []);
-      expect((await state()).money).toBe("50");
-      await page.getByRole("button", { name: "農場", exact: true }).tap();
-      await page.waitForTimeout(150);
-    }
-    const route = [...beds, beds[0]];
-    await sweep(route);
-    expect((await state()).money).toBe("46");
-    expect(
-      (await state()).plots.map((p: { stage: string }) => p.stage),
-    ).toEqual(Array(4).fill("seed"));
-    await sweep(route);
-    expect(
-      (await state()).plots.map((p: { stage: string }) => p.stage),
-    ).toEqual(Array(4).fill("wet"));
-    await sweep([beds[0]]);
-    await expect(page.getByRole("status")).toContainText("あと約");
-    await expect(page.getByRole("status")).toContainText("なぞって収穫", {
-      timeout: 10000,
+    await press("戦場");
+    const box = (await page.locator("#world canvas").boundingBox())!;
+    const zoom = box.height / 256;
+    const drop = (col: number, row: number) => ({
+      x: box.x + box.width / 2 + (col - 12) * 32 * zoom,
+      y: box.y + (row * 32 + 16) * zoom,
     });
-    await sweep(route);
-    await expect(page.locator("header")).toContainText("軍団 4/12");
-    expect((await state()).money).toBe("46");
-    expect((await state()).stats.produced.slime).toBe(4);
-    expect(
-      (await state()).plots.map((p: { stage: string }) => p.stage),
-    ).toEqual(Array(4).fill("empty"));
+    const input = await strokeInput(page, mobile);
+    // A single fast move crosses the material between the two sampled points.
+    await input.down(drop(13, 3));
+    await input.move(drop(13, 5));
+    await expect(page.getByRole("status")).toContainText("倉庫が満杯");
+    let saved = await savedState(page);
+    expect([saved.stock, saved.souls.slime]).toEqual([30, 1]);
+    expect(saved.drops.map((item: { id: number }) => item.id)).toEqual(
+      game.drops.slice(0, 2).map((item) => item.id),
+    );
+    await input.up();
+
+    await press("経営");
+    await press("在庫");
+    await press("倉庫素材を売却 ＋60 G");
+    await press("閉じる");
+    await input.down(drop(13, 5));
+    await input.move(drop(12, 4));
+    saved = await savedState(page);
+    expect([saved.stock, saved.souls.slime, saved.drops.length]).toEqual([
+      1, 2, 0,
+    ]);
+    await input.up();
     await page.close();
   });
 }

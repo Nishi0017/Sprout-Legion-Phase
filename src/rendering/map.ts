@@ -32,8 +32,18 @@ export type FarmFeedback = {
   unitId?: number;
 };
 
+type Stroke = {
+  kind: "farm" | "collect";
+  first: number;
+  visited: Set<number>;
+  dragging: boolean;
+  harvested: number;
+};
+
 const farmColors = { plant: 0xffd574, water: 0x91e9ff, harvest: 0xffe58a };
 const farmEffectMs = 420;
+const dragThreshold = 8;
+const dropRadius = 12;
 
 export class MapScene extends Phaser.Scene {
   private portraits = new Map<Species, string>();
@@ -55,7 +65,7 @@ export class MapScene extends Phaser.Scene {
   );
   private timer = 0;
   private followAfter = 0;
-  private stroke: Set<number> | null = null;
+  private stroke: Stroke | null = null;
   private farmFeedback = new Map<number, FarmFeedback & { time: number }>();
   private readonly pointers = new Map<number, Phaser.Math.Vector2>();
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
@@ -108,9 +118,8 @@ export class MapScene extends Phaser.Scene {
   }
   constructor(
     private state: State,
-    private tend: (indices: number[]) => FarmFeedback[],
-    private automatic: () => boolean,
-    private collect: (id: number) => void,
+    private tend: (indices: number[], harvested?: number) => FarmFeedback[],
+    private collect: (ids: number[]) => void,
     private refresh: () => void,
     private cancelFollow: () => void,
     private playing: () => boolean,
@@ -145,6 +154,7 @@ export class MapScene extends Phaser.Scene {
   }
 
   focusMap(battle: boolean, manual = true) {
+    this.stroke = null;
     if (manual) this.cancelFollow();
     const c = this.cameras.main;
     const full = Math.min(c.width / 512, c.height / 256);
@@ -159,6 +169,7 @@ export class MapScene extends Phaser.Scene {
     c.centerOn(battle ? pixel(12) : c.width < 700 ? 128 : 256, 128);
   }
   zoomBy(factor: number) {
+    this.stroke = null;
     this.cancelFollow();
     const c = this.cameras.main;
     c.setZoom(
@@ -174,34 +185,75 @@ export class MapScene extends Phaser.Scene {
     return this.state.plots.findIndex((plot) => plot.tile === tile);
   }
 
-  private extendStroke(from: Phaser.Math.Vector2, to: Phaser.Math.Vector2) {
-    if (!this.stroke || from.equals(to)) return;
-    const segment = new Phaser.Geom.Line(from.x, from.y, to.x, to.y);
-    const crossed: { index: number; distance: number }[] = [];
-    for (const [index, plot] of this.state.plots.entries()) {
-      if (this.stroke.has(index)) continue;
-      const [col, row] = coordinates(plot.tile);
-      const rect = new Phaser.Geom.Rectangle(col * 32, row * 32, 32, 32);
-      const hits = Phaser.Geom.Intersects.GetLineToRectangle(segment, rect);
-      if (rect.contains(to.x, to.y) || hits.length) {
-        const distance = Math.min(
-          from.distanceSq(to),
-          ...hits.map((hit) =>
-            Phaser.Math.Distance.Squared(from.x, from.y, hit.x, hit.y),
-          ),
-        );
-        crossed.push({ index, distance });
+  private nearestDrop(p: Phaser.Math.Vector2) {
+    let closest = dropRadius;
+    let id: number | undefined;
+    for (const item of this.state.drops) {
+      if (item.expires <= this.state.clock) continue;
+      const distance = Math.hypot(p.x - pixel(item.x), p.y - pixel(item.y));
+      if (distance <= closest) {
+        closest = distance;
+        id = item.id;
       }
     }
-    crossed.sort((a, b) => a.distance - b.distance);
-    for (const { index } of crossed) this.stroke.add(index);
+    return id;
   }
 
-  private workPlots(indices: number[]) {
+  private sweep(
+    stroke: Stroke,
+    from: Phaser.Math.Vector2,
+    to: Phaser.Math.Vector2,
+  ) {
+    const segment = new Phaser.Geom.Line(from.x, from.y, to.x, to.y);
+    const crossed: { id: number; distance: number }[] = [];
+    const check = (
+      id: number,
+      area: Phaser.Geom.Rectangle | Phaser.Geom.Circle,
+    ) => {
+      if (area.contains(from.x, from.y)) {
+        crossed.push({ id, distance: 0 });
+        return;
+      }
+      const hits =
+        area instanceof Phaser.Geom.Rectangle
+          ? Phaser.Geom.Intersects.GetLineToRectangle(segment, area)
+          : Phaser.Geom.Intersects.GetLineToCircle(segment, area);
+      if (hits.length)
+        crossed.push({
+          id,
+          distance: Math.min(...hits.map((hit) => from.distanceSq(hit))),
+        });
+    };
+    if (stroke.kind === "farm") {
+      for (const [index, plot] of this.state.plots.entries()) {
+        if (stroke.visited.has(index)) continue;
+        const [col, row] = coordinates(plot.tile);
+        check(index, new Phaser.Geom.Rectangle(col * 32, row * 32, 32, 32));
+      }
+    } else {
+      for (const item of this.state.drops)
+        if (item.expires > this.state.clock && !stroke.visited.has(item.id))
+          check(
+            item.id,
+            new Phaser.Geom.Circle(pixel(item.x), pixel(item.y), dropRadius),
+          );
+    }
+    crossed.sort((a, b) => a.distance - b.distance);
+    if (!crossed.length) return;
+    const ids = crossed.map(({ id }) => id);
+    for (const id of ids) stroke.visited.add(id);
+    if (stroke.kind === "farm") this.workPlots(ids, stroke);
+    else this.collect(ids);
+  }
+
+  private workPlots(indices: number[], stroke?: Stroke) {
     const time = this.time.now;
-    for (const result of this.tend(indices)) {
+    for (const result of this.tend(indices, stroke?.harvested)) {
       this.farmFeedback.set(result.tile, { ...result, time });
-      if (result.action === "harvest") this.followAfter = time + 1500;
+      if (result.action === "harvest") {
+        this.followAfter = time + 1500;
+        if (stroke) stroke.harvested++;
+      }
     }
   }
 
@@ -226,9 +278,17 @@ export class MapScene extends Phaser.Scene {
       if (fingers.size !== 1) return;
       const world = c.getWorldPoint(start.x, start.y);
       if (this.applyBeds) this.selection = { start: world, end: world };
-      else if (!this.construction && this.automatic()) {
-        const index = this.plotIndex(world);
-        if (index >= 0) this.stroke = new Set([index]);
+      else if (!this.construction) {
+        const drop = this.nearestDrop(world);
+        const first = drop ?? this.plotIndex(world);
+        if (first >= 0)
+          this.stroke = {
+            kind: drop === undefined ? "farm" : "collect",
+            first,
+            visited: new Set(),
+            dragging: false,
+            harvested: 0,
+          };
       }
     };
     canvas.onpointermove = (e) => {
@@ -247,14 +307,17 @@ export class MapScene extends Phaser.Scene {
         return;
       }
       if (this.stroke) {
-        this.extendStroke(
+        if (!this.stroke.dragging && p.distance(start) < dragThreshold) return;
+        this.stroke.dragging = true;
+        this.sweep(
+          this.stroke,
           c.getWorldPoint(prev.x, prev.y),
           c.getWorldPoint(p.x, p.y),
         );
         fingers.set(e.pointerId, p);
         return;
       }
-      if (!moved && p.distance(start) < 8) return;
+      if (!moved && p.distance(start) < dragThreshold) return;
       moved = true;
       this.cancelFollow();
       const other = [...fingers.values()].find((q) => q !== prev);
@@ -272,31 +335,33 @@ export class MapScene extends Phaser.Scene {
       this.buildCursor = null;
     };
     canvas.onpointercancel = (e) => {
+      if (!fingers.delete(e.pointerId)) return;
       this.stroke = null;
       this.selection = null;
       moved = true;
-      fingers.delete(e.pointerId);
     };
     canvas.onlostpointercapture = canvas.onpointercancel;
     canvas.onpointerup = (e) => {
       const last = fingers.get(e.pointerId);
       if (!last) return;
-      if (this.stroke) {
-        const end = point(e);
-        this.extendStroke(
-          c.getWorldPoint(last.x, last.y),
-          c.getWorldPoint(end.x, end.y),
-        );
-        const indices = [...this.stroke];
-        this.stroke = null;
+      const stroke = this.stroke;
+      this.stroke = null;
+      const end = point(e);
+      if (stroke) {
+        if (stroke.dragging || end.distance(start) >= dragThreshold)
+          this.sweep(
+            stroke,
+            c.getWorldPoint(last.x, last.y),
+            c.getWorldPoint(end.x, end.y),
+          );
+        else if (stroke.kind === "farm") this.workPlots([stroke.first]);
+        else this.collect([stroke.first]);
         fingers.delete(e.pointerId);
-        if (this.automatic()) this.workPlots(indices);
         return;
       }
       if (this.selection && fingers.delete(e.pointerId)) {
-        const finish = point(e);
-        const end = c.getWorldPoint(finish.x, finish.y);
-        const indices = this.overlap(this.selection.start, end);
+        const world = c.getWorldPoint(end.x, end.y);
+        const indices = this.overlap(this.selection.start, world);
         this.selection = null;
         this.applyBeds?.(indices);
         return;
@@ -304,29 +369,13 @@ export class MapScene extends Phaser.Scene {
       if (
         !fingers.delete(e.pointerId) ||
         moved ||
-        point(e).distance(start) >= 8
+        end.distance(start) >= dragThreshold
       )
         return;
-      const p = c.getWorldPoint(start.x, start.y);
       if (this.construction) {
+        const p = c.getWorldPoint(start.x, start.y);
         this.construction.select(this.farmTile(p.x, p.y));
-        return;
       }
-      let closest = 12;
-      let dropId: number | undefined;
-      for (const drop of this.state.drops) {
-        const distance = Math.hypot(p.x - pixel(drop.x), p.y - pixel(drop.y));
-        if (distance <= closest) {
-          closest = distance;
-          dropId = drop.id;
-        }
-      }
-      if (dropId !== undefined) {
-        this.collect(dropId);
-        return;
-      }
-      const index = this.plotIndex(p);
-      if (index >= 0) this.workPlots([index]);
     };
     canvas.onwheel = (e) => {
       this.stroke = null;
@@ -494,7 +543,11 @@ export class MapScene extends Phaser.Scene {
     s.plots.forEach((p, i) => {
       const x = pixel(plots[i][0]),
         y = pixel(plots[i][1]);
-      if (this.stroke?.has(i)) {
+      if (
+        this.stroke?.kind === "farm" &&
+        this.stroke.visited.has(i) &&
+        this.farmFeedback.has(p.tile)
+      ) {
         g.lineStyle(3, 0x254741).strokeRect(x - 14, y - 14, 28, 28);
         g.lineStyle(2, 0x92ffd3).strokeRect(x - 14, y - 14, 28, 28);
       } else if (stage === p.stage) {

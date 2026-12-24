@@ -121,11 +121,11 @@ function hint() {
   if (s.plots.some((p) => p.stage === "ready"))
     return tool === "auto"
       ? automaticHints.ready
-      : "「収穫」を選んで、育った仲間をタップ！";
+      : "「収穫」を選んで、育った畑をタップ・なぞる";
   if (s.plots.some((p) => p.stage === "seed"))
     return tool === "auto"
       ? automaticHints.seed
-      : "「水やり」を選んで、種をまいた畑をタップ";
+      : "「水やり」を選んで、種をまいた畑をタップ・なぞる";
   if (s.plots.some((p) => p.stage === "wet"))
     return tool === "auto"
       ? automaticHints.wet
@@ -206,10 +206,6 @@ let update = () => {};
 let gold: ReturnType<typeof goldEffects> | undefined;
 function send(action: Parameters<typeof command>[1]) {
   if (session.status !== "playing") return false;
-  const drop =
-    action.type === "collectDrop"
-      ? s.drops.find((item) => item.id === action.id)
-      : undefined;
   const stocked = s.stock;
   const hadAutomation = s.stats.automationReached;
   message = command(s, action);
@@ -219,8 +215,7 @@ function send(action: Parameters<typeof command>[1]) {
     else if (action.type === "sell") {
       gold?.show(stocked * economy.sale);
       playSound("coin");
-    } else if (drop) playSound(drop.soul ? "soul" : "material");
-    else if (
+    } else if (
       action.type === "build" ||
       action.type === "level" ||
       action.type === "move"
@@ -238,8 +233,30 @@ function send(action: Parameters<typeof command>[1]) {
   update();
   return !message;
 }
-function tendPlots(indices: number[]): FarmFeedback[] {
+function collectDrops(ids: number[]) {
+  if (session.status !== "playing") return;
+  let error = "";
+  const sounds = new Set<"soul" | "material">();
+  for (const id of ids) {
+    const item = s.drops.find((drop) => drop.id === id);
+    error = command(s, { type: "collectDrop", id });
+    if (error) break;
+    sounds.add(item?.soul ? "soul" : "material");
+  }
+  if (sounds.size) {
+    for (const sound of sounds) playSound(sound);
+    session.save();
+  }
+  message = error;
+  until = message ? s.clock + 24 : 0;
+  update();
+}
+function tendPlots(
+  indices: number[],
+  harvestedBefore?: number,
+): FarmFeedback[] {
   if (session.status !== "playing") return [];
+  const dragging = harvestedBefore !== undefined;
   const feedback: FarmFeedback[] = [];
   let error = "";
   let remaining: number | undefined;
@@ -247,9 +264,10 @@ function tendPlots(indices: number[]): FarmFeedback[] {
     const plot = s.plots[index];
     const action = tool === "auto" ? automatic[plot.stage] : tool;
     if (!action) {
-      remaining ??= Math.ceil((plot.left * stepMs) / 1000);
+      if (!dragging) remaining ??= Math.ceil((plot.left * stepMs) / 1000);
       continue;
     }
+    if (dragging && action !== automatic[plot.stage]) continue;
     const id = s.nextId;
     const result = command(s, { type: action, index });
     if (result) error ||= result;
@@ -260,14 +278,16 @@ function tendPlots(indices: number[]): FarmFeedback[] {
         unitId: action === "harvest" ? id : undefined,
       });
   }
+  if (dragging && !feedback.length && !error) return feedback;
   if (feedback.length) {
     const harvested = feedback.filter(
       (entry) => entry.action === "harvest",
     ).length;
-    if (harvested)
-      for (let i = 0; i < Math.min(harvested, 6); i++)
-        playSound("harvest", i * 0.065, 2 ** (i / 12));
-    else
+    if (harvested) {
+      const first = harvestedBefore ?? 0;
+      for (let i = 0; i < harvested; i++)
+        playSound("harvest", i * 0.065, 2 ** (Math.min(first + i, 5) / 12));
+    } else
       playSound(
         feedback.some(({ action }) => action === "water") ? "water" : "plant",
       );
@@ -285,8 +305,7 @@ function tendPlots(indices: number[]): FarmFeedback[] {
 const scene = new MapScene(
   s,
   tendPlots,
-  () => tool === "auto",
-  (id) => send({ type: "collectDrop", id }),
+  collectDrops,
   () => update(),
   () => {
     if (s.tutorial === "follow") send({ type: "stopFollow" });
@@ -599,6 +618,7 @@ function App() {
               key={t}
               className={tool === "auto" ? undefined : mark(t)}
               aria-pressed={tool === t}
+              title="畑をタップするか、押したままなぞる"
               onClick={() => {
                 tool = t;
                 until = 0;
