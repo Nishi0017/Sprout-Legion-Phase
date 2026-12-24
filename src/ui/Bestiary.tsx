@@ -13,7 +13,7 @@ import {
 } from "../content/rules";
 import type { State } from "../core/game";
 import { recipeInputs } from "../core/life";
-import { lifetimeTicks } from "../core/allies";
+import { lifetimeSeconds } from "../core/allies";
 import { Requirements } from "./Requirements";
 
 const species = Object.keys(fighters) as Species[];
@@ -154,7 +154,7 @@ export function Bestiary({
               )}
               {abilities[kind] && <p>{abilities[kind]}</p>}
               <p>
-                寿命 {(lifetimeTicks(s) * stepMs) / 1000} 秒 ・ 生産{" "}
+                寿命 {lifetimeSeconds(s, kind)} 秒 ・ 生産{" "}
                 {s.stats.produced[kind] ?? 0} 体 ・ 討伐{" "}
                 {s.stats.kills[kind] ?? 0} 体
               </p>

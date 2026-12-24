@@ -107,7 +107,7 @@ it("旧上限を超えても全員が出撃し、寿命を迎えると魂や報�
     expect(harvest(s)).toBe("");
   }
   expect(s.units).toHaveLength(60);
-  const deadline = lifetimeTicks(s);
+  const deadline = lifetimeTicks(s, "slime");
   run(s, deadline - 1);
   expect(s.units).toHaveLength(60);
   const saved = decode(encode(s, 0));
@@ -115,6 +115,26 @@ it("旧上限を超えても全員が出撃し、寿命を迎えると魂や報�
   const after = resume(saved, 200).save.state;
   expect(after.units).toHaveLength(0);
   expect([after.fallen, after.drops.length, after.money]).toEqual([0, 0, "50"]);
+});
+it("種別の寿命を適用し、旧セーブの期限を保ったまま新しい仲間だけ研究で延命する", () => {
+  const s = initial();
+  command(s, { type: "selectWave", wave: 1 });
+  s.money = "300";
+  const thorn = newAlly(s, "thorn", gate.x, gate.y);
+  const mash = newAlly(s, "mash", gate.x, gate.y);
+  const veteran = { ...newAlly(s, "thorn", gate.x, gate.y), expires: 900 };
+  s.units.push(thorn, mash, veteran);
+  expect([thorn.expires, mash.expires]).toEqual([600, 1050]);
+  const loaded = decode(encode(s, 0)).state;
+  expect(loaded.units.map((unit) => unit.expires)).toEqual([600, 1050, 900]);
+
+  expect(command(loaded, { type: "upgrade", key: "longevity" })).toBe("");
+  expect(newAlly(loaded, "thorn", gate.x, gate.y).expires).toBe(750);
+  expect(loaded.units.map((unit) => unit.expires)).toEqual([600, 1050, 900]);
+  const after = resume(decode(encode(loaded, 0)), 120000).save.state;
+  expect(after.units.map((unit) => unit.id)).toEqual([mash.id, veteran.id]);
+  const later = resume(decode(encode(after, 120000)), 180000).save.state;
+  expect(later.units.map((unit) => unit.id)).toEqual([mash.id]);
 });
 it("Waveの飛び級・戦闘中の切替禁止、全3戦勝利と自動周回", () => {
   const s = initial();
@@ -473,7 +493,7 @@ it("属性、研究上限、寿命研究と2編成でのWave10攻略", () => {
     const s = initial();
     s.money = "5000";
     command(s, { type: "upgrade", key: "longevity" });
-    expect(lifetimeTicks(s)).toBe(1050);
+    expect(lifetimeTicks(s, "slime")).toBe(900);
     for (let i = 0; i < 3; i++) command(s, { type: "upgrade", key: "power" });
     expect(command(s, { type: "upgrade", key: "power" })).toBeTruthy();
     if (crop === "thorn") command(s, { type: "research", crop });
@@ -877,7 +897,7 @@ it("製造品は軍団が多くても出撃でき、受け取りから寿命を�
   expect(task(after, "collect")).toBe("");
   expect(after.units.at(-1)).toMatchObject({
     crop: "forge",
-    expires: after.clock + lifetimeTicks(after),
+    expires: after.clock + lifetimeTicks(after, "forge"),
   });
   expect(after.units).toHaveLength(51);
   expect(task(after, "collect")).toBeTruthy();
@@ -1467,7 +1487,7 @@ it("v3の住宅と待機部隊を引き継ぎ、購入した上限研究を寿�
   expect(migrated.longevity).toBe(2);
   expect(migrated.units[0]).toMatchObject({
     id: veteran.id,
-    expires: 1200,
+    expires: 1050,
     hp: slime.hp,
   });
   expect(migrated.enemies[0].hp).toBe(Math.round(waveDefinition(21).hp / 2));
@@ -1541,8 +1561,8 @@ it("後半はソーンを貯めるだけより、継続補充と生産速度が�
     }
     return [s.result, ready, s.stats.produced.thorn! - produced];
   };
-  expect(play(70, 1, false)).toEqual(["lost", 20, 0]);
-  expect(play(70, 1, true)).toEqual(["won", 20, 8]);
+  expect(play(50, 1, false)).toEqual(["lost", 16, 0]);
+  expect(play(50, 1, true)).toEqual(["won", 16, 8]);
   expect(play(80, 1, true)[0]).toBe("lost");
   expect(play(80, 3, true)[0]).toBe("won");
   const boss = waveDefinition(100);

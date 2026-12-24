@@ -1,9 +1,24 @@
-import { allyLife, type Species } from "../content/rules";
+import { allyLife, stepMs, type Species } from "../content/rules";
 import { maxAllyHP } from "./frontier";
 import type { State, Unit } from "./game";
 
-export const lifetimeTicks = (s: State) =>
-  allyLife.baseTicks + s.longevity * allyLife.perLevel;
+export const lifetimeBonus = (s: State) =>
+  s.longevity * allyLife.researchSeconds;
+
+export const lifetimeSeconds = (s: State, crop: Species) =>
+  allyLife.seconds[crop] + lifetimeBonus(s);
+
+export const lifetimeTicks = (s: State, crop: Species) =>
+  (lifetimeSeconds(s, crop) * 1000) / stepMs;
+
+const lifetimes = Object.values(allyLife.seconds);
+const shortest = Math.min(...lifetimes);
+const longest = Math.max(...lifetimes);
+
+export function lifetimeRange(s: State) {
+  const bonus = lifetimeBonus(s);
+  return [shortest + bonus, longest + bonus] as const;
+}
 
 export function newAlly(s: State, crop: Species, x: number, y: number): Unit {
   return {
@@ -14,7 +29,7 @@ export function newAlly(s: State, crop: Species, x: number, y: number): Unit {
     hp: maxAllyHP(s, crop),
     cool: 0,
     hit: 0,
-    expires: s.clock + lifetimeTicks(s),
+    expires: s.clock + lifetimeTicks(s, crop),
   };
 }
 

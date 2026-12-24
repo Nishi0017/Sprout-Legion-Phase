@@ -8,7 +8,6 @@ export const plots = [
   [4, 4],
 ];
 export const farm = { gold: 50, price: 1, grow: 50 };
-export const allyLife = { baseTicks: 900, perLevel: 150 };
 export const gate = { x: 8, y: 4, hp: 12 };
 export const slime = { hp: 10, damage: 3, interval: 10, speed: 0.24, range: 1 };
 export const foe = {
@@ -166,6 +165,22 @@ export const creatures = {
 };
 export const fighters = { ...crops, ...creatures, ...life };
 export type Species = keyof typeof fighters;
+export const allyLife = {
+  seconds: {
+    slime: 75,
+    mash: 105,
+    thorn: 60,
+    boar: 95,
+    turtle: 120,
+    fin: 70,
+    koi: 85,
+    fairy: 100,
+    forge: 115,
+    mist: 80,
+    queen: 110,
+  } satisfies Record<Species, number>,
+  researchSeconds: 15,
+};
 export const buildings = {
   ...methods,
   bed: { name: "畑", cost: 60 },

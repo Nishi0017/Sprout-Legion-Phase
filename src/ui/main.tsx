@@ -1,6 +1,6 @@
 import { enemies } from "../content/enemies";
 import { displayGold } from "../core/gold";
-import { lifetimeTicks } from "../core/allies";
+import { lifetimeRange } from "../core/allies";
 import { purchasesPaused, recoveryWave } from "../core/recovery";
 import {
   commandMilestone,
@@ -443,7 +443,7 @@ function App() {
         </strong>
         <div>軍団 {s.units.filter((u) => u.ranch === undefined).length} 体</div>
         <div title="収穫・受け取りからのゲーム内時間。取り置きや離席中も経過します。">
-          寿命 {(lifetimeTicks(s) * stepMs) / 1000} 秒
+          寿命 {lifetimeRange(s).join("〜")} 秒
         </div>
         <div>
           Wave {waveLabel(s.wave)}{" "}

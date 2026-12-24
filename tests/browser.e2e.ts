@@ -166,6 +166,9 @@ for (const mobile of [false, true]) {
         "src",
         /^data:image\/png/,
       );
+      if (mobile) await slimeEntry.locator("summary").tap();
+      else await slimeEntry.locator("summary").click();
+      await expect(slimeEntry.getByText(/寿命 75 秒/)).toBeVisible();
       const unknown = page.getByRole("article", {
         name: "未発見",
         exact: true,
@@ -1761,6 +1764,66 @@ for (const mobile of [false, true]) {
       (await root.boundingBox())!.x,
     );
     await expect(tree.locator(".skill-edge")).toHaveCount(12);
+    const view = tree.getByLabel("スキルの枝");
+    const zoom = tree.getByLabel("表示倍率");
+    await expect(zoom).toHaveText("100%");
+    const box = (await view.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const nodeWidth = (await root.boundingBox())!.width;
+    if (mobile) {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type: "touchStart" | "touchMove", spread: number) =>
+        cdp.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: [
+            { x: x - spread, y, id: 1 },
+            { x: x + spread, y, id: 2 },
+          ],
+        });
+      await touch("touchStart", 44);
+      await touch("touchMove", 66);
+      await expect
+        .poll(async () => (await root.boundingBox())!.width)
+        .toBeGreaterThan(nodeWidth);
+      await touch("touchMove", 30);
+      await expect
+        .poll(async () => (await root.boundingBox())!.width)
+        .toBeLessThan(nodeWidth);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await cdp.detach();
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, -160);
+      await expect
+        .poll(async () => (await root.boundingBox())!.width)
+        .toBeGreaterThan(nodeWidth);
+      await page.mouse.wheel(0, 180);
+      await expect
+        .poll(async () => (await root.boundingBox())!.width)
+        .toBeLessThan(nodeWidth);
+      await view.evaluate((element) => element.scrollTo(0, 0));
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - 100, { steps: 5 });
+      await page.mouse.up();
+      expect(
+        await view.evaluate((element) => element.scrollTop),
+      ).toBeGreaterThan(60);
+    }
+    await press("全体表示");
+    await expect(zoom).not.toHaveText("100%");
+    expect(
+      await view.evaluate(
+        (element) => element.scrollHeight - element.clientHeight,
+      ),
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath("skill-tree-fit.png") });
+    await press("スキルツリーを拡大");
     await expect(page.getByRole("button", { name: "池を解放" })).toBeDisabled();
     await press("農具の改良を解放");
     await press("生き物の里を解放");

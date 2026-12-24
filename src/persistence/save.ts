@@ -2,7 +2,7 @@ import { enemies, type EnemyKind } from "../content/enemies";
 import { skillIds } from "../content/skills";
 import { plotTask } from "../core/workers";
 import { frontier, maxAllyHP } from "../core/frontier";
-import { lifetimeTicks } from "../core/allies";
+import { lifetimeBonus, lifetimeTicks } from "../core/allies";
 import { goldValue, previousGoldTotal } from "../core/gold";
 import { farmJobs } from "../content/rules";
 import {
@@ -39,6 +39,7 @@ import {
   economy,
   maxWave,
   legacyEnemyHP,
+  stepMs,
   lastStoryWave,
   waveDefinition,
   waveDelay,
@@ -354,11 +355,15 @@ export function decode(raw: string): Save {
     (s.frontierLevel > 0 && s.lab.era < 3) ||
     s.awayWave > s.best ||
     s.recovery.minimum > recoveryMaximum ||
-    allies.some(
-      ({ expires }) =>
+    allies.some(({ crop, expires }) => {
+      // Existing saves used a uniform 90-second base for all species.
+      const legacyTicks = ((90 + lifetimeBonus(s)) * 1000) / stepMs;
+      const maximum = Math.max(legacyTicks, lifetimeTicks(s, crop));
+      return (
         expires !== undefined &&
-        (expires <= s.clock || expires > s.clock + lifetimeTicks(s)),
-    ) ||
+        (expires <= s.clock || expires > s.clock + maximum)
+      );
+    }) ||
     (s.recovery.mode === "fallback" && !s.best) ||
     s.lastCleared > s.best ||
     (s.result === "fight") !== !!s.enemies.length ||
@@ -389,9 +394,8 @@ export function decode(raw: string): Save {
     )
   )
     throw Error("無効な経路");
-  const deadline = s.clock + lifetimeTicks(s);
   for (const ally of allies) {
-    ally.expires ??= deadline;
+    ally.expires ??= s.clock + lifetimeTicks(s, ally.crop);
     if (data.version < 4) ally.hp = Math.min(ally.hp, maxAllyHP(s, ally.crop));
   }
   if (data.version < 4 && s.wave > lastStoryWave) {

@@ -2,7 +2,7 @@ import { SkillTree } from "./SkillTree";
 import { hasSkill } from "../core/skills";
 import { frontier, frontierBlock, frontierCost } from "../core/frontier";
 import { displayGold } from "../core/gold";
-import { lifetimeTicks } from "../core/allies";
+import { lifetimeBonus } from "../core/allies";
 import { Bestiary } from "./Bestiary";
 import { EconomyStats } from "./EconomyStats";
 import { labRules, processing } from "../content/life";
@@ -19,7 +19,6 @@ import {
   upgrades,
   affinity,
   fighters,
-  stepMs,
   type Method,
   type Species,
 } from "../content/rules";
@@ -155,10 +154,7 @@ export function Economy({
                 </h4>
                 {key === "haul" && <p>現在の積載量　{cartCapacity(s)}個</p>}
                 {key === "longevity" && (
-                  <p>
-                    新しく迎える仲間の寿命　{(lifetimeTicks(s) * stepMs) / 1000}{" "}
-                    秒
-                  </p>
+                  <p>新しく迎える仲間の寿命に +{lifetimeBonus(s)} 秒</p>
                 )}
                 {!max && <Requirements s={s} needs={[need]} sources={false} />}
                 <button

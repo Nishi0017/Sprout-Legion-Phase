@@ -2,18 +2,30 @@ import type { CSSProperties } from "react";
 import { skillIds, skills, type SkillId } from "../content/skills";
 import type { State } from "../core/game";
 import { hasSkill, skillBlock, skillGoals } from "../core/skills";
+import { SkillViewport } from "./SkillViewport";
 
-const columnWidth = 192;
-const rowHeight = 164;
+const columnWidth = 318;
+const rowHeight = 224;
+const cardWidth = 224;
+const columns = 1 + Math.max(...skillIds.map((id) => skills[id].column));
+const rows = 1 + Math.max(...skillIds.map((id) => skills[id].row));
+
+function port(ids: readonly SkillId[], id: SkillId) {
+  const order = [...ids].sort((a, b) => skills[a].row - skills[b].row);
+  return (order.indexOf(id) - (order.length - 1) / 2) * 16;
+}
 
 function edge(from: SkillId, to: SkillId) {
   const a = skills[from];
   const b = skills[to];
-  const x = (b.column - a.column) * columnWidth;
-  const y = (b.row - a.row) * rowHeight;
+  const children = skillIds.filter((id) => skills[id].parents.includes(from));
+  const start = (a.row + 0.5) * rowHeight + port(children, to);
+  const end = (b.row + 0.5) * rowHeight + port(b.parents, from);
+  const x = (b.column - a.column) * columnWidth - cardWidth;
+  const y = end - start;
   return {
-    left: a.column * columnWidth + columnWidth / 2,
-    top: a.row * rowHeight + rowHeight / 2,
+    left: (a.column + 0.5) * columnWidth + cardWidth / 2,
+    top: start,
     width: Math.hypot(x, y),
     transform: `rotate(${Math.atan2(y, x)}rad)`,
   };
@@ -29,16 +41,15 @@ export function SkillTree({
   return (
     <section className="skill-section" aria-label="スキルツリー">
       <h3>スキルツリー</h3>
-      <p>
-        左の農場から枝を選びます。実績は生産や討伐で進みます。横にスクロールして先のスキルを確認できます。
-      </p>
-      <div className="skill-scroll" tabIndex={0} aria-label="スキルの枝">
+      <p>ドラッグで移動。ホイール・ピンチで拡大縮小。</p>
+      <SkillViewport width={columns * columnWidth} height={rows * rowHeight}>
         <div
           className="skill-tree"
           style={
             {
-              "--skill-column": columnWidth + "px",
-              "--skill-row": rowHeight + "px",
+              "--skill-card": cardWidth + "px",
+              gridTemplateColumns: `repeat(${columns}, ${columnWidth}px)`,
+              gridTemplateRows: `repeat(${rows}, ${rowHeight}px)`,
             } as CSSProperties
           }
         >
@@ -96,7 +107,7 @@ export function SkillTree({
             );
           })}
         </div>
-      </div>
+      </SkillViewport>
     </section>
   );
 }
