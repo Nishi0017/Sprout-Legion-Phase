@@ -143,7 +143,24 @@ export class MapScene extends Phaser.Scene {
     this.effects = new BattleEffects(this);
     this.cameras.main.setBounds(0, 0, 768, 768);
     this.focusMap(false, false);
-    this.scale.on("resize", () => this.focusMap(false, false));
+    this.scale.on(
+      "resize",
+      (
+        _gameSize: unknown,
+        _baseSize: unknown,
+        _displaySize: unknown,
+        oldWidth: number,
+        oldHeight: number,
+      ) => {
+        const camera = this.cameras.main;
+        const x = camera.scrollX + oldWidth / 2;
+        const y = camera.scrollY + oldHeight / 2;
+        camera.setZoom(
+          Math.max(camera.zoom, camera.width / 768, camera.height / 384),
+        );
+        camera.centerOn(x, y);
+      },
+    );
     this.inputHandlers();
   }
   private refreshLandscape() {

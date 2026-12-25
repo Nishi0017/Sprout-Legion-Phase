@@ -1923,3 +1923,41 @@ for (const mobile of [false, true]) {
     await page.close();
   });
 }
+
+test("スマホのドラッグ後に画面の高さが変わっても戦場側に留まる", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  await page.goto("/");
+  const canvas = page.locator("#world canvas");
+  await expect(canvas).toBeVisible();
+  const image = () =>
+    canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const farm = await image();
+  const box = (await canvas.boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  for (const [type, x] of [
+    ["touchStart", 320],
+    ["touchMove", 55],
+    ["touchEnd", null],
+  ] as const) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: x === null ? [] : [{ x, y: Math.round(box.y + 45) }],
+    });
+  }
+  await expect.poll(image).not.toBe(farm);
+  const battle = await image();
+  for (const height of [780, 844]) {
+    await page.setViewportSize({ width: 390, height });
+    await expect
+      .poll(async () => (await canvas.boundingBox())?.height)
+      .toBe(box.height + height - 844);
+  }
+  await expect.poll(image).toBe(battle);
+  await page.close();
+});
