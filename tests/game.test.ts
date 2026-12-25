@@ -243,7 +243,8 @@ it("研究と矩形指定は次の種から反映、成長中の種類は維持"
   expect(command(s, { type: "research", crop: "mash" })).toBeTruthy();
   s.money = "100";
   s.stats.produced.slime = 3;
-  command(s, { type: "research", crop: "mash" });
+  s.souls.slime = 1;
+  expect(command(s, { type: "research", crop: "mash" })).toBe("");
   expect(command(s, { type: "research", crop: "mash" })).toBeTruthy();
   command(s, plan);
   expect(s.plots.every((p) => p.plan === "mash")).toBe(true);
@@ -262,8 +263,9 @@ it("ソーンは後衛から攻撃し、接敵したマッシュが攻撃を受�
   const s = initial();
   s.money = "200";
   Object.assign(s.stats, { produced: { slime: 3 }, enemyKills: { sprig: 6 } });
+  s.souls.slime = 2;
   for (const [i, crop] of (["thorn", "mash"] as const).entries()) {
-    command(s, { type: "research", crop });
+    expect(command(s, { type: "research", crop })).toBe("");
     command(s, { type: "plan", crop, from: i, to: i });
     grow(s, i);
     run(s, 160);
@@ -319,7 +321,8 @@ it("緊急種は高価な指定を変更せずスライムを1体だけ生産す
   const s = staffed();
   s.money = "80";
   s.stats.enemyKills.sprig = 6;
-  command(s, { type: "research", crop: "thorn" });
+  s.souls.slime = 1;
+  expect(command(s, { type: "research", crop: "thorn" })).toBe("");
   command(s, { type: "plan", from: 0, to: 3, crop: "thorn" });
   run(s, 120);
   expect(s.units.map((u) => u.crop)).toEqual(["slime"]);
@@ -502,7 +505,11 @@ it("属性、研究上限、寿命研究と2編成でのWave10攻略", () => {
     expect(lifetimeTicks(s, "slime")).toBe(900);
     for (let i = 0; i < 3; i++) command(s, { type: "upgrade", key: "power" });
     expect(command(s, { type: "upgrade", key: "power" })).toBeTruthy();
-    if (crop === "thorn") command(s, { type: "research", crop });
+    if (crop === "thorn") {
+      s.stats.enemyKills.sprig = 6;
+      s.souls.slime = 1;
+      expect(command(s, { type: "research", crop })).toBe("");
+    }
     for (let i = 0; i < 16; i++) {
       s.plots[0].stage = "ready";
       s.plots[0].crop = crop;
@@ -649,12 +656,47 @@ function villageGame(method: Method) {
     produced: { slime: 12, mash: 2 },
     enemyKills: { sprig: 10 },
   });
-  command(s, { type: "research", crop: "mash" });
+  s.souls.slime = method === "ranch" ? 1 : 2;
+  if (method === "ranch") s.souls.mash = 1;
+  expect(command(s, { type: "research", crop: "mash" })).toBe("");
   expect(command(s, { type: "advance" })).toBe("");
   expect(command(s, { type: "study", method })).toBe("");
   expect(command(s, { type: "build", kind: method, tile: 18 })).toBe("");
   return s;
 }
+it("種別の魂と資金を揃えると一度だけ強化を解放し、残高を引き継ぐ", () => {
+  const s = initial();
+  s.skills.push("farmTools");
+  s.stats.produced.slime = 16;
+  s.stats.produced.thorn = 8;
+  s.unlocked.push("thorn");
+  s.money = "500";
+  s.souls.mash = 10;
+  const guard = { type: "unlockSkill", id: "slimeGuard" } as const;
+  expect(command(s, guard)).toContain("スライムの魂");
+  expect(s.money).toBe("500");
+  expect(s.souls.mash).toBe(10);
+  s.souls.slime = 4;
+  s.money = "109";
+  expect(command(s, guard)).toContain("研究資金");
+  expect(s.souls.slime).toBe(4);
+  s.money = "500";
+  expect(command(s, guard)).toBe("");
+  expect(command(s, guard)).toContain("解放済み");
+  const volley = { type: "unlockSkill", id: "thornVolley" } as const;
+  expect(command(s, volley)).toContain("ソーンの魂");
+  s.souls.thorn = 3;
+  expect(command(s, volley)).toBe("");
+  const saved = decode(encode(s, 0)).state;
+  expect(saved.skills).toEqual(["farmTools", "slimeGuard", "thornVolley"]);
+  expect([
+    saved.money,
+    saved.souls.slime,
+    saved.souls.thorn,
+    saved.souls.mash,
+  ]).toEqual(["240", 1, 0, 10]);
+});
+
 const tendSite = (s: State) => command(s, { type: "tend", tile: 18 });
 it("Waveを進めなくても実績で里を解放し、前提と資金を検証する", () => {
   const s = initial();
@@ -674,8 +716,10 @@ it("Waveを進めなくても実績で里を解放し、前提と資金を検証
   expect(command(s, { type: "unlockSkill", id: "ranch" })).toContain(
     "マッシュ",
   );
+  s.souls.slime = 1;
   expect(command(s, { type: "unlockSkill", id: "mash" })).toBe("");
   s.stats.produced.mash = 2;
+  s.souls.mash = 1;
   expect(command(s, { type: "unlockSkill", id: "ranch" })).toBe("");
   expect(command(s, { type: "unlockSkill", id: "ranch" })).toContain(
     "解放済み",
@@ -1743,6 +1787,7 @@ it("後半ボスではソーンの継続補充、生産速度、継続研究が�
 it("管理人と施設NPCが親の移送、購入、加工、出撃を離席中も続ける", () => {
   const s = villageGame("ranch");
   s.money = "10000";
+  s.souls.slime = 2;
   s.stock = 30;
   for (const [job, tile] of [
     ["pond", 19],

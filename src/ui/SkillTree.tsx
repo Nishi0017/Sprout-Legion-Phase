@@ -1,11 +1,12 @@
 import type { CSSProperties } from "react";
+import { fighters } from "../content/rules";
 import { skillIds, skills, type SkillId } from "../content/skills";
 import type { State } from "../core/game";
 import { hasSkill, skillBlock, skillGoals } from "../core/skills";
 import { SkillViewport } from "./SkillViewport";
 
 const columnWidth = 318;
-const rowHeight = 224;
+const rowHeight = 248;
 const cardWidth = 224;
 const columns = 1 + Math.max(...skillIds.map((id) => skills[id].column));
 const rows = 1 + Math.max(...skillIds.map((id) => skills[id].row));
@@ -41,7 +42,9 @@ export function SkillTree({
   return (
     <section className="skill-section" aria-label="スキルツリー">
       <h3>スキルツリー</h3>
-      <p>ドラッグで移動。ホイール・ピンチで拡大縮小。</p>
+      <p>
+        ドラッグで移動。ホイール・ピンチで拡大縮小。魂は味方が戦闘で倒れると手に入ります。
+      </p>
       <SkillViewport width={columns * columnWidth} height={rows * rowHeight}>
         <div
           className="skill-tree"
@@ -69,6 +72,7 @@ export function SkillTree({
             const known = hasSkill(s, id);
             const block = skillBlock(s, id);
             const goals = skillGoals(s, id);
+            const soul = skill.soul;
             return (
               <article
                 key={id}
@@ -93,6 +97,12 @@ export function SkillTree({
                           {label} {Math.min(count, need)}/{need}
                         </li>
                       ))}
+                      {soul && (
+                        <li data-ready={s.souls[soul.species] >= soul.count}>
+                          {fighters[soul.species].name}の魂 所持{" "}
+                          {s.souls[soul.species]} / 必要 {soul.count}
+                        </li>
+                      )}
                     </ul>
                     <button
                       onClick={() => unlock(id)}

@@ -564,6 +564,8 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
       stock: 10,
       unlocked: ["slime", "mash"],
     });
+    data.state.souls.slime = 2;
+    data.state.souls.mash = 1;
     data.state.stats.produced = { slime: 12, mash: 2 };
     data.state.stats.enemyKills = { sprig: 10 };
     localStorage.setItem(k, JSON.stringify(data));
@@ -1558,6 +1560,7 @@ test("作物研究と畑の管理の達成を順に表示し、再雇用で達�
   const game = housedGame();
   game.money = "400";
   game.stats.produced.slime = 3;
+  game.souls.slime = 1;
   await page.addInitScript(
     (raw) => {
       if (!localStorage.getItem("sprout-legion.save"))
@@ -1606,6 +1609,7 @@ test("希少種の初発見を表示し、図鑑を確認するまでNEWが残�
   game.money = "500";
   game.stats.produced.slime = 12;
   game.stats.enemyKills.sprig = 6;
+  game.souls.slime = 2;
   expect(command(game, { type: "research", crop: "mash" })).toBe("");
   expect(command(game, { type: "advance" })).toBe("");
   expect(command(game, { type: "study", method: "pier" })).toBe("");
@@ -1813,7 +1817,8 @@ for (const mobile of [false, true]) {
     });
     const game = initial();
     game.money = "300";
-    game.stats.produced.slime = 10;
+    game.stats.produced.slime = 16;
+    game.souls.slime = 1;
     game.stats.enemyKills.sprig = 6;
     await page.addInitScript(
       (raw) => {
@@ -1907,11 +1912,20 @@ for (const mobile of [false, true]) {
     await page.screenshot({ path: info.outputPath("skill-tree-fit.png") });
     await press("スキルツリーを拡大");
     await expect(page.getByRole("button", { name: "池を解放" })).toBeDisabled();
+    await expect(tools.locator("..")).toContainText(
+      "スライムの魂 所持 1 / 必要 1",
+    );
     await press("農具の改良を解放");
+    const guard = page
+      .getByRole("heading", { name: "弾力のある体" })
+      .locator("..");
+    await expect(guard).toContainText("スライムの魂 所持 0 / 必要 3");
+    await expect(guard.getByRole("button")).toBeDisabled();
     await press("生き物の里を解放");
     const saved = await savedState(page);
     expect(saved.best).toBe(0);
     expect(saved.skills).toContain("farmTools");
+    expect([saved.money, saved.souls.slime]).toEqual(["210", 0]);
     expect(saved.advanced).toBe(true);
     await page.reload();
     await open();
