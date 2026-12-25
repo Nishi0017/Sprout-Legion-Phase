@@ -5,7 +5,12 @@ import {
   waveLabel,
   maxWave,
 } from "../content/rules";
-import { full, nextBattle, type command, type State } from "../core/game";
+import {
+  nextBattle,
+  type SortieMode,
+  type command,
+  type State,
+} from "../core/game";
 
 export function WaveTrack({
   s,
@@ -18,6 +23,7 @@ export function WaveTrack({
   const fighting = s.result === "fight";
   const start = Math.floor((s.wave - 1) / chapterSize) * chapterSize + 1;
   const pending = s.result === "won" ? nextBattle(s) : null;
+  const active = fighting || s.restart > 0;
   const move = (offset: number) =>
     send({ type: "selectWave", wave: s.wave + offset });
 
@@ -63,32 +69,40 @@ export function WaveTrack({
           ›
         </button>
       </div>
-      {pending ? (
-        <button onClick={() => send({ type: "selectWave", wave: pending })}>
-          {waveLabel(pending)} の準備
-          {!full(s, pending) && s.restart > 0 && (
-            <span className="wave-countdown">
-              {Math.ceil((s.restart * stepMs) / 1000)}秒
-            </span>
-          )}
-        </button>
-      ) : (
-        <button
-          className={
-            !fighting && s.preparing && hasArmy ? "suggest" : undefined
-          }
-          disabled={
-            fighting ||
-            full(s, s.wave) ||
-            ((s.preparing || s.result === "lost") && !hasArmy)
-          }
-          onClick={() => send({ type: "wave", wave: s.wave })}
-        >
-          {fighting ? "出撃中" : "出撃"}
-        </button>
+      <select
+        aria-label="出撃モード"
+        value={s.sortieMode}
+        disabled={fighting}
+        onChange={(event) =>
+          send({ type: "sortieMode", mode: event.target.value as SortieMode })
+        }
+      >
+        <option value="single">単発出撃</option>
+        <option value="advance">自動攻略</option>
+        <option value="repeat">自動周回</option>
+      </select>
+      {pending && s.restart > 0 && (
+        <span className="wave-countdown">
+          Wave {waveLabel(pending)}{" "}
+          {hasArmy
+            ? `まで ${Math.ceil((s.restart * stepMs) / 1000)}秒`
+            : "の補充待ち"}
+        </span>
       )}
-      <button aria-pressed={s.repeat} onClick={() => send({ type: "repeat" })}>
-        自動周回 {s.repeat ? "ON" : "OFF"}
+      {s.sortieStopped && fighting && (
+        <span aria-live="polite">停止予約中。戦闘終了後に停止します</span>
+      )}
+      <button
+        disabled={active || !hasArmy}
+        onClick={() => send({ type: "wave", wave: s.wave })}
+      >
+        出撃開始
+      </button>
+      <button
+        disabled={!active || s.sortieStopped}
+        onClick={() => send({ type: "stopSortie" })}
+      >
+        {fighting ? "停止予約" : "出撃停止"}
       </button>
     </>
   );

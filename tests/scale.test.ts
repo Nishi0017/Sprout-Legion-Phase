@@ -38,7 +38,7 @@ it("大きな整数の収支と大軍の戦闘・離席負荷を測定", () => {
     const s = initial();
     s.best = wave;
     s.power = 3;
-    s.repeat = true;
+    s.sortieMode = "repeat";
     s.awayWave = wave;
     if (wave > 13) {
       s.advanced = true;

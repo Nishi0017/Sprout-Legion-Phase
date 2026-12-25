@@ -11,11 +11,10 @@ import {
 import { Construction } from "./Construction";
 import { BattleReward } from "./BattleReward";
 import type { Victory } from "../core/battleEvents";
-import { collectionFull } from "../core/drops";
 import { guidance } from "../core/tutorial";
 import { Economy } from "./Economy";
 import { beds, residents } from "../core/estate";
-import { battleDefinition, full, nextBattle } from "../core/game";
+import { battleDefinition } from "../core/game";
 import { WaveTrack } from "./WaveTrack";
 import { bossWave, lastStoryWave, waveLabel } from "../content/rules";
 import Phaser from "phaser";
@@ -74,18 +73,6 @@ function visibleReward() {
 
 function hint() {
   if (s.clock < until) return message;
-  if (
-    s.result !== "fight" &&
-    full(
-      s,
-      s.result === "won"
-        ? (nextBattle(s) ?? s.wave)
-        : recoveryWave(s) || s.wave,
-    )
-  )
-    return collectionFull(s)
-      ? "倉庫満杯　経営 → 在庫で売却すると回収を再開します"
-      : "戦場の素材枠不足　光る素材を回収するか、消滅を待ってください";
   if (rescue(s)) return "緊急種あり！ 空の畑に無料で植えて Wave 1-1 に再挑戦";
   const target = recoveryWave(s);
   if (purchasesPaused(s)) return "出撃待ち。種・稚体の自動購入を停止中";
@@ -113,15 +100,11 @@ function hint() {
       ? "準備中。出撃するタイミングを選べます"
       : "準備中。農場で仲間を育てましょう";
   if (s.result === "won")
-    return s.repeat
-      ? "勝利！ まもなく再出撃"
-      : nextBattle(s)
-        ? "勝利！ 次の Wave に自動進行します"
-        : "最終 Wave 攻略！ 左右で再戦する Wave を選べます";
+    return s.restart
+      ? "勝利！ 次の出撃を準備中"
+      : "勝利！ 出撃開始で再戦できます";
   if (s.workers.some((w) => w.job === "farmer"))
-    return s.repeat
-      ? "自動栽培中　収穫した仲間は順に出撃します"
-      : "自動栽培中　戦闘を繰り返すには自動周回を ON に";
+    return "自動栽培中。出撃開始で戦闘へ進みます";
   if (s.plots.some((p) => p.stage === "ready"))
     return tool === "auto"
       ? automaticHints.ready
@@ -198,7 +181,9 @@ const snapshot = () =>
     s.preparing,
     s.recovery,
     Math.ceil((s.restart * stepMs) / 1000),
-    s.repeat,
+    s.sortieMode,
+    s.sortieStopped,
+    s.discardedMaterials,
     s.workers.map((w) => [w.id, w.job, w.target, !!w.work, w.blocked]),
     s.unlocked,
     s.plots.map((p) => p.plan),

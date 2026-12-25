@@ -126,12 +126,12 @@ for (const mobile of [false, true]) {
       await page.screenshot({
         path: test.info().outputPath("first-clear.png"),
       });
-      await expect(page.locator(".waveLabel")).toHaveText("Wave 1-2");
+      await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
       await button("農場").click();
       await button("種まき").click();
       await tap();
       await expect(gold).toHaveText("73 G");
-      await expect(page.locator("footer")).toContainText("戦闘中");
+      await expect(page.locator("footer")).toContainText("勝利");
 
       const press = async (name: string) =>
         mobile ? button(name).tap() : button(name).click();
@@ -201,6 +201,7 @@ test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて�
 }) => {
   const game = initial();
   Object.assign(game, { best: 1, wave: 2, money: "74", tutorial: "manual" });
+  command(game, { type: "wave", wave: 2 });
   await page.addInitScript(
     (raw) => {
       if (!localStorage.getItem("sprout-legion.save"))
@@ -211,7 +212,6 @@ test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて�
   await page.goto("/");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await button("出撃").click();
   await expect(page.locator("footer")).toContainText("敗北", {
     timeout: 35000,
   });
@@ -220,10 +220,10 @@ test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて�
   await expect(status).toContainText("種まき");
   await expect(status).not.toContainText("初勝利");
   await expect(page.locator("strong")).toHaveText("74 G");
-  await expect(button("出撃")).toBeDisabled();
+  await expect(button("出撃開始")).toBeDisabled();
   await button("前のWave").click();
   await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
-  await expect(button("出撃")).toBeDisabled();
+  await expect(button("出撃開始")).toBeDisabled();
 
   await button("農場").click();
   const box = (await page.locator("canvas").boundingBox())!;
@@ -236,8 +236,8 @@ test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて�
   await expect(status).toContainText("収穫", { timeout: 10000 });
   await button("収穫").click();
   await plot();
-  await expect(button("出撃")).toBeEnabled();
-  await button("出撃").click();
+  await expect(button("出撃開始")).toBeEnabled();
+  await button("出撃開始").click();
   await expect(page.locator("footer")).toContainText("門 12/12");
 });
 
@@ -302,8 +302,10 @@ test("手動で雇用費を稼ぎ、畑の管理人による栽培・出撃と�
   });
   // All four beds must have finished growing before the first harvest.
   await page.waitForTimeout(500);
-  await button("自動周回 OFF").click();
   await tend("収穫");
+  await expect(page.locator("footer")).toContainText("勝利");
+  await page.getByLabel("出撃モード").selectOption("repeat");
+  await button("出撃開始").click();
   await expect(page.locator("header")).toContainText("軍団 4 体");
   const funds = async () =>
     Number((await page.locator("strong").innerText()).split(" ")[0]);
@@ -409,7 +411,7 @@ test("スマホの農場で道路の建設・移動・強化・撤去、出撃�
   await expect(build).toContainText("同じマスをもう一度押して建設");
   await expect(page.locator("header strong")).toHaveText("50 G");
   await page.screenshot({ path: test.info().outputPath("construction.png") });
-  await tapFarmTile(page, 18);
+  await tap("ここに建設");
   await tap("施設の管理");
   await tapFarmTile(page, 18);
   await tap("移動");
@@ -828,7 +830,7 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
   await expect(page.getByRole("button", { name: "次のWave" })).toBeDisabled();
   await page.getByRole("button", { name: "前のWave" }).tap();
   await expect(label).toHaveText("Wave 1-10");
-  const sortie = page.getByRole("button", { name: "出撃", exact: true });
+  const sortie = page.getByRole("button", { name: "出撃開始", exact: true });
   await expect(sortie).toBeDisabled();
   await page.getByRole("button", { name: "農場", exact: true }).tap();
   await page.getByRole("button", { name: "収穫", exact: true }).tap();
@@ -1000,7 +1002,7 @@ test("攻略済みWaveは短い報酬通知を出してそのまま自動周回"
     Object.assign(s, {
       best: 1,
       awayWave: 0,
-      repeat: true,
+      sortieMode: "repeat",
       result: "fight",
       tutorial: "skip",
       money: "50",
@@ -1051,6 +1053,7 @@ test("PCの農場で配置をプレビューし、資金不足を表示してか
   await clickTile(2, 1);
   const build = page.getByRole("group", { name: "マップ建設" });
   await expect(build).toContainText("資金が不足しています");
+  await expect(button("ここに建設")).toBeDisabled();
   await clickTile(2, 1);
   await expect(page.locator("header strong")).toHaveText("50 G");
   await button("道路 10 G").click();
@@ -1061,6 +1064,9 @@ test("PCの農場で配置をプレビューし、資金不足を表示してか
   await clickTile(2, 1);
   await clickTile(2, 1);
   await expect(page.locator("header strong")).toHaveText("40 G");
+  await clickTile(2, 2);
+  await button("ここに建設").click();
+  await expect(page.locator("header strong")).toHaveText("30 G");
   await button("施設の管理").click();
   await clickTile(2, 1);
   await expect(build).toContainText("道路 Lv.1");
@@ -1535,22 +1541,30 @@ test("スマホで復帰設定を保存し、仲間の補充後に前のWaveを�
     ).toBeVisible();
     await page.getByText("敗北後の復帰設定", { exact: true }).tap();
   };
-  const action = page.getByLabel("敗北時の行動");
+  const action = page.getByRole("checkbox", {
+    name: "手動の出撃待ちにNPCの自動購入を止める",
+  });
   await open();
-  await action.selectOption("pause");
+  await action.check();
   await expect(page.getByText(/種の購入停止中/)).toBeVisible();
   await page.reload();
   await open();
-  await expect(action).toHaveValue("pause");
-  await action.selectOption("fallback");
+  await expect(action).toBeChecked();
+  await action.uncheck();
   await page.getByLabel("再出撃に必要な仲間").selectOption("1");
   await btn("閉じる").tap();
-  await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1", {
-    timeout: 12000,
+  await btn("前のWave").tap();
+  await expect(page.getByLabel("出撃モード")).toHaveValue("repeat");
+  await btn("出撃開始").tap();
+  await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
+  await btn("停止予約").tap();
+  await expect(
+    page.getByText("停止予約中。戦闘終了後に停止します"),
+  ).toBeVisible();
+  await expect(page.locator("footer")).toContainText("勝利", {
+    timeout: 25000,
   });
-  await expect(page.locator("header")).toContainText("軍団 1 体");
-  await expect(btn("自動周回 ON")).toBeVisible();
-  await expect(page.locator("footer")).toContainText("戦闘中");
+  await expect(btn("出撃開始")).toBeEnabled();
   await page.close();
 });
 
@@ -1771,7 +1785,7 @@ for (const mobile of [false, true]) {
     await expect(page.locator("header")).toContainText("軍団 141 体");
     await expect(page.locator(".waveLabel")).toHaveText("Wave 6-1");
     await expect(page.getByText("範囲攻撃あり")).toBeVisible();
-    await press("出撃");
+    await press("出撃開始");
     await expect(page.locator("footer")).toContainText(/敵\s*20/);
     await expect(page.getByText("範囲攻撃あり")).toBeVisible();
     await page.close();

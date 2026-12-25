@@ -64,9 +64,6 @@ import {
   foe,
   waveDefinition,
   previousWaveDefinition,
-  fieldCapacity,
-  maxFieldMaterials,
-  lastStoryWave,
   maxWave,
   waveDelay,
   gate,
@@ -94,7 +91,8 @@ type Action =
   | { type: "wave"; wave: number }
   | { type: "selectWave"; wave: number }
   | { type: "collectDrop"; id: number }
-  | { type: "repeat" };
+  | { type: "sortieMode"; mode: SortieMode }
+  | { type: "stopSortie" };
 export type Unit = {
   home?: number;
   expires?: number;
@@ -108,6 +106,9 @@ export type Unit = {
   cool: number;
   hit: number;
 };
+export const sortieModes = ["single", "advance", "repeat"] as const;
+export type SortieMode = (typeof sortieModes)[number];
+
 export type State = ReturnType<typeof village> &
   ReturnType<typeof estate> & {
     tutorial: Tutorial;
@@ -130,7 +131,9 @@ export type State = ReturnType<typeof village> &
     best: number;
     gateHP: number;
     result: "idle" | "fight" | "won" | "lost";
-    repeat: boolean;
+    sortieMode: SortieMode;
+    sortieStopped: boolean;
+    discardedMaterials: number;
     clock: number;
     notice: string;
     noticeUntil: number;
@@ -160,7 +163,9 @@ export function initial(): State {
     best: 0,
     gateHP: gate.hp,
     result: "idle",
-    repeat: false,
+    sortieMode: "single",
+    sortieStopped: false,
+    discardedMaterials: 0,
     clock: 0,
     notice: "",
     noticeUntil: 0,
@@ -170,6 +175,7 @@ export function initial(): State {
 }
 export function rescue(s: State) {
   return (
+    s.result !== "fight" &&
     goldValue(s.money) < farm.price &&
     !s.held.length &&
     !s.stock &&
@@ -187,22 +193,12 @@ export function battleDefinition(s: State) {
     ? previousWaveDefinition(s.wave)
     : waveDefinition(s.wave);
 }
-export function full(s: State, w: number, reserved = 0) {
-  const pending = groundMaterials(s) + waveDefinition(w).count;
-  return (
-    pending > fieldCapacity(w) ||
-    pending + reserved >
-      (w <= lastStoryWave && reserved <= economy.buffer
-        ? economy.buffer
-        : maxFieldMaterials)
-  );
-}
 export function nextBattle(s: State) {
-  return s.repeat ? s.wave : s.wave < maxWave ? s.wave + 1 : null;
+  if (s.sortieStopped || s.sortieMode === "single") return null;
+  if (s.sortieMode === "repeat") return s.wave;
+  return s.wave < maxWave ? s.wave + 1 : null;
 }
 function begin(s: State, w: number) {
-  if (full(s, w))
-    return "戦場の素材枠不足。素材を回収するか、消えるまでお待ちください";
   delete s.legacyBattle;
   s.wave = w;
   s.gateHP = gate.hp;
@@ -247,18 +243,7 @@ export function command(
     if (s.tutorial === "follow") s.tutorial = "manual";
     return "";
   }
-  if (a.type === "lab") {
-    const error = operate(s, a.task);
-    if (
-      !error &&
-      a.task === "collect" &&
-      !farmOnly &&
-      s.result === "idle" &&
-      !s.preparing
-    )
-      begin(s, s.wave);
-    return error;
-  }
+  if (a.type === "lab") return operate(s, a.task);
   if (
     a.type === "advance" ||
     a.type === "study" ||
@@ -267,19 +252,11 @@ export function command(
     a.type === "pauseSite" ||
     a.type === "retire"
   ) {
-    const count = s.units.length;
     const error = villageCommand(s, a);
     if (!error && "tile" in a) {
       const target =
         s.plots.length + s.sites.findIndex((b) => b.tile === a.tile);
       for (const w of s.workers) if (w.target === target) release(w);
-      if (
-        !farmOnly &&
-        s.units.length > count &&
-        s.result === "idle" &&
-        !s.preparing
-      )
-        begin(s, s.wave);
     }
     return error;
   }
@@ -375,9 +352,17 @@ export function command(
     });
     return "";
   }
-  if (a.type === "repeat") {
-    s.repeat = !s.repeat;
-    if (s.result === "won") s.restart = nextBattle(s) ? waveDelay : 0;
+  if (a.type === "sortieMode") {
+    if (!sortieModes.includes(a.mode)) return "出撃モードが無効です";
+    if (s.result === "fight") return "戦闘終了までお待ちください";
+    s.sortieMode = a.mode;
+    s.sortieStopped = true;
+    s.restart = 0;
+    return "";
+  }
+  if (a.type === "stopSortie") {
+    s.sortieStopped = true;
+    s.restart = 0;
     return "";
   }
   if (a.type === "wave" || a.type === "selectWave") {
@@ -394,23 +379,16 @@ export function command(
       s.gateHP = gate.hp;
       s.restart = 0;
       s.preparing = true;
+      s.sortieStopped = true;
+      if (a.wave <= s.best) s.sortieMode = "repeat";
       return "";
     }
-    return begin(s, a.wave) ?? "";
+    s.sortieStopped = false;
+    begin(s, a.wave);
+    return "";
   }
-  if (a.type !== "plant" && a.type !== "water" && a.type !== "harvest") {
-    const error = manage(s, a);
-    if (
-      !error &&
-      !farmOnly &&
-      a.type === "reserve" &&
-      s.units.length &&
-      s.result === "idle" &&
-      !s.preparing
-    )
-      begin(s, s.wave);
-    return error;
-  }
+  if (a.type !== "plant" && a.type !== "water" && a.type !== "harvest")
+    return manage(s, a);
   const p = s.plots[a.index];
   if (!p) return "畑を選んでください";
   if (a.type === "plant") {
@@ -429,7 +407,9 @@ export function command(
       delete s.legacyBattle;
       s.restart = 0;
       s.gateHP = gate.hp;
-      s.preparing = false;
+      s.preparing = true;
+      s.sortieMode = "single";
+      s.sortieStopped = true;
     } else if (!emergency && money < crops[kind].price)
       return "資金不足です。育成・出撃を進めましょう";
     else if (!emergency) funds(s, "seed", crops[kind].price);
@@ -452,16 +432,21 @@ export function command(
     else {
       routeParent(s, u);
       s.units.push(u);
-      if (!s.best && s.tutorial === "intro" && !farmOnly) s.tutorial = "follow";
     }
     p.stage = "empty";
     if (
       !farmOnly &&
       s.units.some((u) => u.ranch === undefined) &&
       s.result === "idle" &&
+      !s.best &&
+      s.wave === 1 &&
+      !s.sortieStopped &&
       !s.preparing
-    )
+    ) {
+      if (s.tutorial === "intro") s.tutorial = "follow";
+      s.sortieMode = "single";
       begin(s, s.wave);
+    }
   } else return "無効な操作です";
   for (const w of s.workers) if (w.target === a.index) release(w);
   return "";
@@ -567,7 +552,11 @@ export function tick(
   s.clock++;
   expireAllies(s);
   if (s.drops.some((item) => item.expires <= s.clock))
-    s.drops = s.drops.filter((item) => item.expires > s.clock);
+    s.drops = s.drops.filter((item) => {
+      if (item.expires > s.clock) return true;
+      if (item.soul === null) s.discardedMaterials++;
+      return false;
+    });
   transport(s);
   advanceLab(s);
   growVillage(s);
@@ -594,28 +583,18 @@ export function tick(
     );
   deliverParents(s);
   if (farmOnly) return;
-  if (s.result === "lost") {
-    if (s.restart > 0) s.restart--;
-    const wave = recoveryWave(s);
-    if (
-      wave &&
-      !s.restart &&
+  if (s.restart > 1) s.restart--;
+  else if (s.restart === 1) {
+    const wave = s.result === "lost" ? recoveryWave(s) : nextBattle(s);
+    const needed = s.result === "lost" ? s.recovery.minimum : 1;
+    if (!wave) s.restart = 0;
+    else if (
       (awayWave === undefined || wave === awayWave) &&
-      s.units.filter((u) => u.ranch === undefined).length >=
-        s.recovery.minimum &&
-      !full(s, wave)
+      s.units.filter((u) => u.ranch === undefined).length >= needed
     ) {
+      if (s.result === "lost") s.sortieMode = "repeat";
       begin(s, wave);
-      if (s.recovery.mode === "fallback") s.repeat = true;
     }
-  } else if (s.restart > 0 && --s.restart === 0) {
-    const wave =
-      s.result === "won"
-        ? nextBattle(s)
-        : s.result === "idle" && !s.preparing
-          ? s.wave
-          : null;
-    if (wave && begin(s, wave)) s.restart = 1;
   }
   const def = battleDefinition(s);
   for (const u of [...s.units, ...s.enemies]) {

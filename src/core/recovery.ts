@@ -7,13 +7,16 @@ export const defaultRecovery: RecoveryPolicy = { mode: "manual", minimum: 4 };
 export const recoveryMaximum = 100;
 
 export function recoveryWave(s: State) {
-  if (s.result !== "lost") return 0;
-  if (s.recovery.mode === "retry") return s.wave;
-  if (s.recovery.mode === "fallback" && s.best)
-    return Math.min(s.best, Math.max(1, s.wave - 1));
-  return 0;
+  if (s.result !== "lost" || s.sortieStopped || s.sortieMode === "single")
+    return 0;
+  if (!s.best) return 1;
+  return Math.min(s.best, Math.max(1, s.wave - 1));
 }
 
 export function purchasesPaused(s: State) {
-  return s.recovery.mode === "pause" && (s.preparing || s.result === "lost");
+  return (
+    s.recovery.mode === "pause" &&
+    (s.sortieStopped || s.sortieMode === "single") &&
+    (s.preparing || s.result === "lost")
+  );
 }

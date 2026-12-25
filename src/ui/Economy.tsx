@@ -91,6 +91,9 @@ export function Economy({
               倉庫 {s.stock}/{stockLimit(s)}　運搬中 {s.cart.load}/
               {cartCapacity(s)}　未回収 {material}/{fieldCapacity(s.wave)}
             </p>
+            {s.discardedMaterials > 0 && (
+              <p>満杯・期限切れで失った素材 {s.discardedMaterials}個</p>
+            )}
             {collectionFull(s) && (
               <p className="economy-warning">
                 倉庫満杯。売却・加工・倉庫増設で回収を再開できます。

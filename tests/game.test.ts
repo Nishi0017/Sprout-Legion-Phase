@@ -102,6 +102,7 @@ it("資金が尽きたときの緊急種は同時に1つ、復帰可能", () => 
   expect(s.money).toBe("0");
   harvest(s);
   expect(rescue(s)).toBe(false);
+  expect(command(s, { type: "wave", wave: 1 })).toBe("");
   finishBattle(s);
   expect([s.wave, s.money, s.best]).toEqual([1, "15", 2]);
 });
@@ -148,14 +149,15 @@ it("Waveの飛び級・戦闘中の切替禁止、全3戦勝利と自動周回",
   for (let i = 0; i < 4; i++) grow(s, i);
   for (let i = 0; i < 4; i++) harvest(s, i);
   expect(command(s, { type: "wave", wave: 1 })).toBeTruthy();
+  s.sortieMode = "advance";
   for (let wave = 1; wave <= 3; wave++) {
     expect(s.wave).toBe(wave);
     finishBattle(s);
     expect(s.best).toBe(wave);
-    if (wave < 3) run(s, 25);
+    if (wave < 3) run(s, 30);
   }
-  command(s, { type: "repeat" });
-  run(s, 26);
+  s.sortieMode = "repeat";
+  run(s, 30);
   expect([s.result, s.wave]).toEqual(["fight", 3]);
 });
 it("JSON復元後の進行が一致する", () => {
@@ -281,7 +283,9 @@ it("ソーンは後衛から攻撃し、接敵したマッシュが攻撃を受�
 });
 it("30分の自動栽培・出撃・Wave周回", () => {
   const s = staffed();
-  command(s, { type: "repeat" });
+  s.sortieMode = "repeat";
+  s.preparing = true;
+  s.restart = 1;
   let costs = 0;
   for (let m = 1; m <= 30; m++) {
     command(s, { type: "sell" });
@@ -447,21 +451,25 @@ it("倉庫満杯なら手動・台車の回収を停止し、売却で再開す�
   expect(pick(s, material)).toBeTruthy();
 });
 
-it("未回収ドロップは消滅し、戦場満杯で保留中の周回が再開する", () => {
+it("倉庫と戦場が満杯でも討伐と周回を続け、余剰素材だけを失う", () => {
   const s = initial();
-  for (let i = 0; i < 29; i++) putDrop(s);
-  const soul = putDrop(s, 10, "slime");
+  for (let i = 0; i < economy.buffer; i++) putDrop(s);
   s.stock = stockLimit(s);
-  s.result = "won";
   s.best = 1;
-  command(s, { type: "repeat" });
-  run(s, economy.dropTicks - 1);
-  expect(s.result).toBe("won");
-  tick(s);
-  expect(s.result).toBe("fight");
-  expect(groundMaterials(s)).toBe(0);
-  expect(pick(s, soul)).toBeTruthy();
-  expect(s.souls.slime).toBe(0);
+  s.sortieMode = "repeat";
+  s.units.push(newAlly(s, "mash", gate.x, gate.y));
+  expect(command(s, { type: "wave", wave: 1 })).toBe("");
+  for (const e of s.enemies) Object.assign(e, { x: gate.x, hp: 1, cool: 30 });
+  finishBattle(s);
+  expect(s.money).toBe("65");
+  expect(s.stats.income.bonus).toBe("0");
+  expect(s.discardedMaterials).toBe(3);
+  expect(groundMaterials(s)).toBe(economy.buffer);
+  const restored = decode(encode(s, 0)).state;
+  run(restored, 30);
+  expect(restored.result).toBe("fight");
+  run(restored, economy.dropTicks);
+  expect(restored.discardedMaterials).toBeGreaterThanOrEqual(33);
 });
 
 it("戦闘死亡で魂を自動回収し、素材だけを保存後に一度だけ手動回収できる", () => {
@@ -598,7 +606,7 @@ it("満杯まで農作業・戦闘を同時進行し、長期離席後も復元�
   const s = staffed();
   s.collector = true;
   s.best = 1;
-  command(s, { type: "repeat" });
+  s.sortieMode = "repeat";
   const result = resume(decode(encode(s, 0)), 86400000);
   const restored = decode(encode(result.save.state, 86400000)).state;
   expect(result.materials).toBe(30);
@@ -615,9 +623,14 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
     command(s, { type: "water", index });
   }
   run(s, 50);
-  command(s, { type: "repeat" });
   for (let i = 0; i < 4; i++) harvest(s, i);
-  run(s, 400);
+  s.sortieMode = "repeat";
+  for (let i = 0; i < 25 && BigInt(s.money) < 160n; i++) {
+    grow(s, i % 4);
+    harvest(s, i % 4);
+    for (const item of [...s.drops]) pick(s, item.id);
+    command(s, { type: "sell" });
+  }
   expect(command(s, { type: "build", kind: "house", tile: 33 })).toBe("");
   for (const job of ["plant", "water", "harvest"] as const)
     expect(command(s, { type: "hire", job })).toBe("");
@@ -629,7 +642,7 @@ it("初期資金で手動栽培から雇用・拡張・ボス・保存・再開�
   for (const key of ["longevity", "power", "power", "power"] as const)
     expect(command(s, { type: "upgrade", key })).toBe("");
   if (s.result === "fight") finishBattle(s);
-  command(s, { type: "repeat" });
+  s.sortieMode = "repeat";
   command(s, { type: "sell" });
   for (const item of [...s.drops]) pick(s, item.id);
   command(s, { type: "sell" });
@@ -873,11 +886,12 @@ it("魂と素材だけで召喚し、保存を挟んでも二重消費・出撃�
   run(s, 25);
   const copy = decode(encode(s, 0)).state;
   expect(task(copy, "collect")).toBeTruthy();
-  run(copy, 25);
+  run(copy, 30);
   expect(task(copy, "collect")).toBe("");
   expect(task(copy, "collect")).toBeTruthy();
   expect(copy.units.map((u) => u.crop)).toEqual(["fairy"]);
-  expect(copy.result).toBe("fight");
+  expect(copy.result).toBe("idle");
+  expect(command(copy, { type: "wave", wave: copy.wave })).toBe("");
   expect(copy.stats.produced).toEqual({ fairy: 1 });
   expect(copy.souls.fairy).toBe(0);
 });
@@ -918,6 +932,7 @@ it("精霊は最大HPまで回復、支援と弱体は重複しない", () => {
   const u = s.units[0];
   u.x = gate.x;
   u.hp = slime.hp - 2;
+  expect(command(s, { type: "wave", wave: s.wave })).toBe("");
   const e = s.enemies[0];
   e.x = gate.x;
   e.hp = 100;
@@ -990,6 +1005,7 @@ it("初出撃の進行と追跡解除を保存し、報酬も雇用費も従来�
 it("ボス勝利後は次の章へ進み、離席では新規Waveを始めない", () => {
   const s = initial();
   s.best = 9;
+  s.sortieMode = "advance";
   command(s, { type: "wave", wave: 10 });
   grow(s);
   harvest(s);
@@ -1001,7 +1017,7 @@ it("ボス勝利後は次の章へ進み、離席では新規Waveを始めない
   command(s, { type: "away", wave: 0 });
   const restored = resume(decode(encode(s, 0)), 60000).save.state;
   expect([restored.wave, restored.best]).toEqual([10, 10]);
-  run(restored, 25);
+  run(restored, 30);
   expect([restored.wave, restored.result]).toEqual([11, "fight"]);
   expect(restored.enemies).toHaveLength(waves[10].count);
 });
@@ -1033,9 +1049,11 @@ it("旧セーブの勝利画面から報酬を重複せず次のWaveへ進む", 
   finishBattle(s);
   const old = JSON.parse(encode(s, 0));
   delete old.state.preparing;
+  delete old.state.sortieMode;
+  old.state.repeat = false;
   old.state.restart = 0;
   const loaded = decode(JSON.stringify(old)).state;
-  run(loaded, 25);
+  run(loaded, 30);
   expect([loaded.wave, loaded.best, loaded.money]).toEqual([2, 1, "74"]);
 });
 
@@ -1247,81 +1265,89 @@ it("離席中の生産・討伐・収支を復帰時に保存し、同じ離席�
   expect(restored.state.stats.recent.length).toBeLessThanOrEqual(60);
 });
 
-it("敗北後は指定数に達してから設定したWaveで再出撃する", () => {
-  for (const mode of ["fallback", "retry"] as const) {
-    const s = initial();
-    expect(command(s, { type: "recovery", mode, minimum: 0 })).toBeTruthy();
-    expect(command(s, { type: "recovery", mode, minimum: 101 })).toBeTruthy();
-    s.best = 1;
-    expect(command(s, { type: "recovery", mode, minimum: 2 })).toBe("");
-    expect(command(s, { type: "wave", wave: 2 })).toBe("");
+it("自動攻略は敗北を繰り返すと低Waveへ戻り、補充後に周回する", () => {
+  const s = initial();
+  s.best = 2;
+  s.sortieMode = "advance";
+  expect(command(s, { type: "recovery", mode: "manual", minimum: 1 })).toBe("");
+  expect(command(s, { type: "wave", wave: 3 })).toBe("");
+  for (const expected of [2, 1, 1]) {
     finishBattle(s);
-    expect(s.result).toBe("lost");
-    grow(s);
-    expect(harvest(s)).toBe("");
     run(s, 30);
     expect(s.result).toBe("lost");
-    grow(s, 1);
-    expect(harvest(s, 1)).toBe("");
+    const ally = newAlly(s, "slime", gate.x, gate.y);
+    s.units.push(ally);
     tick(s);
-    expect([s.result, s.wave, s.repeat, s.gateHP]).toEqual([
+    expect([s.result, s.wave, s.sortieMode]).toEqual([
       "fight",
-      mode === "fallback" ? 1 : 2,
-      mode === "fallback",
-      gate.hp,
+      expected,
+      "repeat",
     ]);
+    s.units = [];
   }
 });
 
-it("素材枠が空くまで自動復帰を待ち、旧セーブの復帰設定は手動になる", () => {
+it("初回は単発。過去Waveへ切り替え、停止予約を保存しても次戦は始まらない", () => {
   const s = initial();
-  s.best = 1;
-  expect(command(s, { type: "recovery", mode: "fallback", minimum: 1 })).toBe(
-    "",
-  );
-  expect(command(s, { type: "wave", wave: 2 })).toBe("");
-  finishBattle(s);
   grow(s);
-  expect(harvest(s)).toBe("");
-  for (let i = 0; i < economy.buffer; i++)
-    s.drops.push({
-      id: s.nextId++,
-      x: 10,
-      y: 4,
-      soul: null,
-      expires: s.clock + 3,
-    });
-  const saved = encode(s, 0);
-  const migrated = JSON.parse(saved);
-  delete migrated.state.recovery;
-  expect(decode(JSON.stringify(migrated)).state.recovery).toEqual({
-    mode: "manual",
-    minimum: 4,
-  });
-  const restored = decode(saved).state;
-  tick(restored);
-  expect(restored.result).toBe("lost");
-  run(restored, 2);
-  expect([restored.result, restored.wave]).toEqual(["fight", 1]);
+  harvest(s);
+  finishBattle(s);
+  run(s, 35);
+  expect([s.result, s.wave, s.restart]).toEqual(["won", 1, 0]);
+  expect(command(s, { type: "selectWave", wave: 1 })).toBe("");
+  expect(s.sortieMode).toBe("repeat");
+  expect(command(s, { type: "wave", wave: 1 })).toBe("");
+  expect(command(s, { type: "stopSortie" })).toBe("");
+  const restored = decode(encode(s, 0)).state;
+  expect(restored.result).toBe("fight");
+  const farmOnly = decode(encode(restored, 0));
+  expect(command(farmOnly.state, { type: "away", wave: 0 })).toBe("");
+  const away = resume(farmOnly, 10000);
+  expect(away.wave).toBe(0);
+  expect(away.save.state.enemies).toEqual(restored.enemies);
+  expect(away.save.state.stats.income).toEqual(restored.stats.income);
+  finishBattle(restored);
+  run(restored, 35);
+  expect(restored.result).not.toBe("fight");
+  expect(restored.restart).toBe(0);
+  expect(restored.stats.income.bonus).toBe("10");
+});
+
+it("残高0で回収係を解雇しても積載素材を一度だけ売却でき、旧セーブも復帰する", () => {
+  const s = withHouse();
+  s.money = "0";
+  s.collector = true;
+  s.cart.load = 1;
+  expect(command(s, { type: "fireCollector" })).toBe("");
+  expect(command(s, { type: "fireCollector" })).toBe("");
+  expect([s.stock, s.cart.load]).toEqual([1, 0]);
+  expect(command(s, { type: "sell" })).toBe("");
+  expect(s.money).toBe("2");
+  const old = JSON.parse(encode(s, 0));
+  old.version = 6;
+  old.state.money = "0";
+  old.state.cart.load = 1;
+  delete old.state.sortieMode;
+  old.state.repeat = true;
+  const restored = decode(JSON.stringify(old)).state;
+  expect([restored.sortieMode, restored.stock, restored.cart.load]).toEqual([
+    "repeat",
+    1,
+    0,
+  ]);
+  expect(command(restored, { type: "sell" })).toBe("");
+  expect(restored.money).toBe("2");
 });
 
 it("離席中は許可された攻略済みWaveだけで復帰し、同じ期間を二重計上しない", () => {
   const s = initial();
   s.best = 1;
+  s.sortieMode = "advance";
+  expect(command(s, { type: "recovery", mode: "manual", minimum: 1 })).toBe("");
   expect(command(s, { type: "wave", wave: 2 })).toBe("");
   finishBattle(s);
   grow(s);
   expect(harvest(s)).toBe("");
-  expect(command(s, { type: "recovery", mode: "retry", minimum: 1 })).toBe("");
-  const retry = resume(decode(encode(s, 0)), 40000);
-  expect([retry.wave, retry.gold, retry.save.state.result]).toEqual([
-    0,
-    0,
-    "lost",
-  ]);
-  expect(command(s, { type: "recovery", mode: "fallback", minimum: 1 })).toBe(
-    "",
-  );
   expect(command(s, { type: "away", wave: 0 })).toBe("");
   expect(resume(decode(encode(s, 0)), 40000).save.state.result).toBe("lost");
   expect(command(s, { type: "away", wave: 1 })).toBe("");
@@ -1329,8 +1355,8 @@ it("離席中は許可された攻略済みWaveだけで復帰し、同じ期間
   expect([
     fallback.wave,
     fallback.save.state.best,
-    fallback.save.state.repeat,
-  ]).toEqual([1, 1, true]);
+    fallback.save.state.sortieMode,
+  ]).toEqual([1, 1, "repeat"]);
   expect(fallback.gold).toBeGreaterThanOrEqual(15);
   expect(fallback.save.state.stats.income.bounty).toBe(String(fallback.gold));
   expect(fallback.save.state.stats.income.bonus).toBe("0");
@@ -1456,13 +1482,14 @@ it("旧セーブの第2章勝利から第3章へ進み、初攻略と次Waveを�
     });
   }
   expect(command(s, { type: "wave", wave: 21 })).toBe("");
+  s.sortieMode = "advance";
   const copy = decode(encode(s, 0)).state;
   finishBattle(copy, 1500);
   expect([copy.result, copy.best]).toEqual(["won", 21]);
   expect(BigInt(copy.money)).toBe(
     10000n + BigInt(definition.bounty) * 5n + BigInt(definition.bonus),
   );
-  run(copy, 25);
+  run(copy, 30);
   expect([copy.result, copy.wave]).toEqual(["fight", 22]);
   expect(decode(encode(copy, 0)).state).toEqual(copy);
 });

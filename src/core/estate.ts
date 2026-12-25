@@ -184,6 +184,7 @@ export function manage(s: State, a: Management): string {
   }
   if (a.type === "fireCollector") {
     s.collector = false;
+    unloadCart(s);
     return "";
   }
   if (a.type === "sell") {
@@ -350,9 +351,16 @@ export const cartCapacity = (s: State) => 1 + s.haul;
 export const cartDuration = (tile: number, s: State) =>
   Math.ceil(duration(tile, s) * 1.5);
 
+function unloadCart(s: State) {
+  s.stock += s.cart.load;
+  s.cart.load = 0;
+}
 export function transport(s: State) {
   const c = s.cart;
-  if (!s.collector) return;
+  if (!s.collector) {
+    if (c.load) unloadCart(s);
+    return;
+  }
   const full = s.stock >= stockLimit(s);
   if (c.progress) {
     if (++c.progress >= cartDuration(c.next, s)) {
@@ -373,8 +381,7 @@ export function transport(s: State) {
           .flatMap((b) => adjacent(b.tile, s.lots))
       : [rule.exit];
   if (goals.includes(c.tile)) {
-    s.stock += c.load;
-    c.load = 0;
+    unloadCart(s);
     return;
   }
   const next = routeTo(c.tile, goals, s.blocked, s)?.[0];

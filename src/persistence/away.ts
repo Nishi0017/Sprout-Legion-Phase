@@ -1,6 +1,6 @@
 import { goldAmount, goldValue } from "../core/gold";
 import { recoveryWave } from "../core/recovery";
-import { command, full, nextBattle, tick, type State } from "../core/game";
+import { command, nextBattle, tick, type State } from "../core/game";
 import { stepMs, waveDelay } from "../content/rules";
 import type { Save } from "./save";
 
@@ -25,8 +25,11 @@ export function resume(save: Save, now: number) {
     s.awayWave === -1
       ? (recovery <= s.best ? recovery : 0) || s.lastCleared || s.best
       : s.awayWave;
-  const wave =
-    s.result === "lost" || s.preparing
+  const wave = s.sortieStopped
+    ? s.result === "fight" && requested === s.wave
+      ? s.wave
+      : 0
+    : s.result === "lost" || s.preparing
       ? requested === recovery
         ? recovery
         : 0
@@ -41,14 +44,13 @@ export function resume(save: Save, now: number) {
     enemies: s.enemies,
     restart: s.restart,
     preparing: s.preparing,
+    sortieStopped: s.sortieStopped,
   };
   const switched =
     wave > 0 && s.result !== "lost" && wave !== s.wave && steps > 0;
-  const repeat = s.repeat;
+  const mode = s.sortieMode;
   const previousBattleRules = s.legacyBattle;
-  let startedFallback = false;
-  if (wave && steps) s.repeat = true;
-  const beforeId = s.nextId;
+  if (wave && steps && !s.sortieStopped) s.sortieMode = "repeat";
   if (switched) {
     delete s.legacyBattle;
     s.enemies = [];
@@ -56,48 +58,30 @@ export function resume(save: Save, now: number) {
     s.result = "idle";
     s.restart = 0;
   }
-  // Keep space for every pending drop of the suspended encounter.
-  const reserved = switched ? previous.enemies.length : 0;
   for (let i = 0; i < steps; i++) {
     if (
       wave &&
+      !s.sortieStopped &&
       !s.restart &&
       s.result !== "fight" &&
       s.result !== "lost" &&
-      s.units.some((u) => u.ranch === undefined) &&
-      !full(s, wave, reserved)
+      s.units.some((u) => u.ranch === undefined)
     ) {
       command(s, { type: "wave", wave });
     }
-    const lost = s.result === "lost";
     const idle =
       !wave ||
-      (lost
-        ? recoveryWave(s) !== wave || full(s, wave, reserved)
-        : s.result !== "fight" && (!s.restart || full(s, wave, reserved)));
+      (s.result !== "fight" &&
+        (s.sortieStopped ||
+          (s.result === "lost" ? recoveryWave(s) !== wave : !s.restart)));
     tick(s, idle, undefined, wave);
-    if (
-      lost &&
-      !switched &&
-      (s.result === "fight" || s.result === "won") &&
-      s.recovery.mode === "fallback"
-    )
-      startedFallback = true;
   }
   if (switched) {
     Object.assign(s, previous);
     if (previousBattleRules) s.legacyBattle = previousBattleRules;
   }
 
-  if (
-    !wave &&
-    !s.preparing &&
-    s.nextId > beforeId &&
-    s.units.some((u) => u.ranch === undefined) &&
-    s.result === "idle"
-  )
-    s.restart = 1;
-  s.repeat = repeat || startedFallback;
+  if (previous.result !== "lost" || s.result === "lost") s.sortieMode = mode;
   if (steps && wave && !switched && s.result === "won")
     s.restart = nextBattle(s) ? waveDelay : 0;
   save.savedAt = Math.max(save.savedAt, now);

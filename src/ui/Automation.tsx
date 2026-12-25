@@ -3,17 +3,8 @@ import type { State, command } from "../core/game";
 import {
   purchasesPaused,
   recoveryMaximum,
-  recoveryModes,
   recoveryWave,
-  type RecoveryMode,
 } from "../core/recovery";
-
-const titles = {
-  manual: "手動で再挑戦",
-  fallback: "前の攻略済みWaveに戻る",
-  retry: "戦力をためて再挑戦",
-  pause: "出撃まで自動購入を止める",
-};
 
 export function Automation({
   s,
@@ -24,7 +15,6 @@ export function Automation({
 }) {
   const count = s.workers.filter((w) => w.job === "farmer").length;
   const { mode, minimum } = s.recovery;
-  const automatic = mode === "fallback" || mode === "retry";
   const target = recoveryWave(s);
   return (
     <div className="economy-card" data-automated={count > 0}>
@@ -38,68 +28,41 @@ export function Automation({
       </p>
       <details className="battle-recovery">
         <summary>敗北後の復帰設定</summary>
+        <p>
+          自動モードの敗北時は前の攻略済みWaveへ戻り、仲間が揃うと周回します。単発出撃では戦闘後に停止します。
+        </p>
         <label>
-          敗北時の行動
+          再出撃に必要な仲間
           <select
-            value={mode}
+            value={minimum}
             onChange={(e) =>
-              send({
-                type: "recovery",
-                mode: e.target.value as RecoveryMode,
-                minimum,
-              })
+              send({ type: "recovery", mode, minimum: Number(e.target.value) })
             }
           >
-            {recoveryModes.map((value) => (
-              <option
-                key={value}
-                value={value}
-                disabled={value === "fallback" && !s.best}
-              >
-                {titles[value]}
+            {Array.from({ length: recoveryMaximum }, (_, i) => (
+              <option key={i + 1} value={i + 1}>
+                {i + 1} 体
               </option>
             ))}
           </select>
         </label>
-        {automatic && (
-          <label>
-            再出撃に必要な仲間
-            <select
-              value={minimum}
-              onChange={(e) =>
-                send({
-                  type: "recovery",
-                  mode,
-                  minimum: Number(e.target.value),
-                })
-              }
-            >
-              {Array.from({ length: recoveryMaximum }, (_, i) => (
-                <option key={i + 1} value={i + 1}>
-                  {i + 1} 体
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <p>
-          {mode === "fallback"
-            ? "前の攻略済みWaveで自動周回します。Wave 1-1 の敗北時は同じWaveを選びます。"
-            : mode === "retry"
-              ? "取り置きを除く仲間が設定数に達すると、敗北したWaveに再出撃します。"
-              : mode === "pause"
-                ? "出撃待ちの間、NPCの種まきと稚体購入を止めます。水やり・収穫・手動作業は続けられます。"
-                : "仲間を育て、「出撃」を押すと再挑戦します。"}
-        </p>
-        {!s.best && <p>前のWaveへ戻る設定は、初攻略で解放されます。</p>}
+        <label>
+          <input
+            type="checkbox"
+            checked={mode === "pause"}
+            onChange={(e) =>
+              send({
+                type: "recovery",
+                mode: e.target.checked ? "pause" : "manual",
+                minimum,
+              })
+            }
+          />
+          手動の出撃待ちにNPCの自動購入を止める
+        </label>
         {target > 0 && (
           <p>
             復帰先 Wave {waveLabel(target)} ・ {s.units.length}/{minimum} 体
-          </p>
-        )}
-        {automatic && (
-          <p>
-            離席中は「保存・案内」で許可した攻略済みWaveだけ自動再出撃します。
           </p>
         )}
       </details>

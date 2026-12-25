@@ -45,7 +45,7 @@ export function guidance(s: State): Guidance | null {
   if ((s.preparing || s.result === "lost") && s.units.length)
     return {
       target: "deploy",
-      text: "仲間が揃ったら「出撃」を押して再挑戦しよう",
+      text: "仲間が揃ったら「出撃開始」を押して再挑戦しよう",
     };
   if (s.units.length && s.result === "fight") {
     if (s.plots.some((p) => p.stage === "ready"))

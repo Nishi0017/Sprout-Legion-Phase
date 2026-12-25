@@ -66,7 +66,7 @@ export function Construction({
       source,
       preview: action && farmTile && kind ? { kind, valid: !error } : undefined,
       select: (target) => {
-        if (target === tile && action?.type === "build" && !error) {
+        if (target === tile && action && !error) {
           place();
           return;
         }
@@ -154,9 +154,9 @@ export function Construction({
         <div className="construction-buttons">
           {tool ? (
             <>
-              {source !== null && (
+              {tile !== null && (
                 <button disabled={!action || !!error} onClick={place}>
-                  ここに移動
+                  {source === null ? "ここに建設" : "ここに移動"}
                 </button>
               )}
               <button onClick={() => choose(null)}>取消</button>

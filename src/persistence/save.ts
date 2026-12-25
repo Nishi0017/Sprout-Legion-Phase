@@ -40,13 +40,13 @@ import {
   maxWave,
   legacyEnemyHP,
   stepMs,
+  waveDelay,
   lastStoryWave,
   maxFieldMaterials,
-  waveDelay,
   gate,
 } from "../content/rules";
 import { layout } from "../core/estate";
-import { battleDefinition, nextBattle, type State } from "../core/game";
+import { battleDefinition, sortieModes, type State } from "../core/game";
 const int = z.int().nonnegative();
 const crop = z.enum(Object.keys(crops) as (keyof typeof crops)[]);
 const species = z.enum(Object.keys(fighters) as Species[]);
@@ -219,7 +219,10 @@ const state = z.object({
   gateHP: int.max(gate.hp),
   result: z.enum(["idle", "fight", "won", "lost"]),
   legacyBattle: z.literal(true).optional(),
-  repeat: z.boolean(),
+  repeat: z.boolean().optional(),
+  sortieMode: z.enum(sortieModes).optional(),
+  sortieStopped: z.boolean().default(false),
+  discardedMaterials: int.default(0),
   clock: int,
   notice: z.string(),
   noticeUntil: int,
@@ -234,7 +237,7 @@ const state = z.object({
     .default(defaultRecovery),
   lastCleared: int.default(0),
 });
-export const saveVersion = 6;
+export const saveVersion = 7;
 export type Save = {
   version: typeof saveVersion;
   savedAt: number;
@@ -255,18 +258,21 @@ export function decode(raw: string): Save {
         z.literal(3),
         z.literal(4),
         z.literal(5),
+        z.literal(6),
         z.literal(saveVersion),
       ]),
       savedAt: int,
       state,
     })
     .parse(JSON.parse(raw));
-  const { loot, stats, army, queue, longevity, ...saved } = data.state;
+  const { loot, stats, army, queue, longevity, repeat, sortieMode, ...saved } =
+    data.state;
   const hasFullStaff =
     saved.workers.some((w) => w.job === "farmer") ||
     farmJobs.every((job) => saved.workers.some((worker) => worker.job === job));
   const s: State = {
     ...saved,
+    sortieMode: sortieMode ?? (repeat ? "repeat" : "advance"),
     longevity: longevity ?? army ?? 0,
     units: [...saved.units, ...queue],
     stats: {
@@ -373,7 +379,7 @@ export function decode(raw: string): Save {
     (s.result === "fight") !== !!s.enemies.length ||
     (s.legacyBattle && (s.result !== "fight" || s.wave <= lastStoryWave)) ||
     s.enemies.length > battleDefinition(s).count ||
-    groundMaterials(s) + loot + s.enemies.length >
+    groundMaterials(s) + loot >
       (data.version < 6 ? economy.buffer : maxFieldMaterials) ||
     s.sites.filter((b) => b.kind === "bed").length !== plots.length ||
     s.plots.some(
@@ -450,12 +456,17 @@ export function decode(raw: string): Save {
     s.souls[item.soul]++;
     return false;
   });
-  // The old final victory is a manual entry point to Chapter 3.
+  if (!s.collector) {
+    s.stock += s.cart.load;
+    s.cart.load = 0;
+  }
   if (
+    sortieMode === undefined &&
+    !s.preparing &&
     s.result === "won" &&
     !s.restart &&
-    (s.wave !== lastStoryWave || s.repeat) &&
-    nextBattle(s)
+    (s.wave !== lastStoryWave || repeat) &&
+    (repeat || s.wave < maxWave)
   )
     s.restart = waveDelay;
   // Older saves stored uncollected materials as a single count.

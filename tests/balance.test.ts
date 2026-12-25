@@ -1,12 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  command,
-  full,
-  initial,
-  nextBattle,
-  tick,
-  type State,
-} from "../src/core/game";
+import { command, initial, tick, type State } from "../src/core/game";
 import { beds, stockLimit } from "../src/core/estate";
 import { farm, farmJobs, stepMs } from "../src/content/rules";
 import { labRules, research } from "../src/content/life";
@@ -37,7 +30,6 @@ function campaign(push = false) {
   const mark = (name: string) => {
     milestones[name] ??= seconds(s.clock);
   };
-  let blocked = 0;
   let peakArmy = 0;
   let nextChallenge = 3000;
   for (let i = 0; i < 18000; i++) {
@@ -58,7 +50,7 @@ function campaign(push = false) {
           command(s, { type: "collectDrop", id: drop.id });
       }
       const recoveryWave = s.best >= 3 ? 3 : s.wave;
-      if (s.result === "lost" && s.units.length >= 4 && !full(s, recoveryWave))
+      if (s.result === "lost" && s.units.length >= 4)
         doAction(s, { type: "wave", wave: recoveryWave });
       if (
         push &&
@@ -75,13 +67,16 @@ function campaign(push = false) {
         )
           nextChallenge += 1200;
       }
-      if (s.best >= 3 && !s.repeat) doAction(s, { type: "repeat" });
+      if (s.result === "won" && !s.restart && s.best < 3 && s.units.length) {
+        s.sortieMode = "advance";
+        doAction(s, { type: "wave", wave: s.best + 1 });
+      }
+      if (s.best >= 3) s.sortieMode = "repeat";
       if (
         s.best >= 3 &&
         s.wave !== 3 &&
         s.result !== "fight" &&
-        s.units.length >= 4 &&
-        !full(s, 3)
+        s.units.length >= 4
       )
         doAction(s, { type: "wave", wave: 3 });
       if (!s.advanced && s.workers.some((w) => w.job === "farmer")) {
@@ -140,7 +135,6 @@ function campaign(push = false) {
     }
     tick(s);
     if (s.best) mark("firstWin");
-    if (s.result !== "fight" && full(s, nextBattle(s) ?? s.wave)) blocked++;
     peakArmy = Math.max(peakArmy, s.units.length);
     if (
       Number(s.money) < 0 ||
@@ -152,7 +146,6 @@ function campaign(push = false) {
   return {
     s,
     milestones,
-    blockedSeconds: seconds(blocked),
     peakArmy,
   };
 }

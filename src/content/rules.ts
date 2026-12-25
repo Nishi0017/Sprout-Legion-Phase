@@ -1,6 +1,6 @@
 import { life } from "./life";
 export const stepMs = 100;
-export const waveDelay = 25;
+export const waveDelay = 30;
 export const plots = [
   [3, 3],
   [4, 3],

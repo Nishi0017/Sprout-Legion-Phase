@@ -1,4 +1,4 @@
-import { economy, type Species } from "../content/rules";
+import { economy, fieldCapacity, type Species } from "../content/rules";
 import { stockLimit } from "./estate";
 import type { State, Unit } from "./game";
 
@@ -10,6 +10,10 @@ export type Drop = Position & {
 };
 
 export function drop(s: State, unit: Unit, soul: Species | null) {
+  if (soul === null && groundMaterials(s) >= fieldCapacity(s.wave)) {
+    s.discardedMaterials++;
+    return;
+  }
   s.drops.push({
     id: unit.id,
     x: unit.x,
