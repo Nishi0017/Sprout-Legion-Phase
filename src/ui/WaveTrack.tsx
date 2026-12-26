@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   bossWave,
   chapterSize,
@@ -6,11 +7,17 @@ import {
   maxWave,
 } from "../content/rules";
 import {
-  nextBattle,
+  scheduledBattle,
   type SortieMode,
   type command,
   type State,
 } from "../core/game";
+
+const modeOptions = {
+  single: ["1戦のみ", "勝敗にかかわらず1戦で停止"],
+  advance: ["自動攻略", "勝利すると次のWaveへ"],
+  repeat: ["同じWaveを周回", "選んだWaveを繰り返す"],
+} satisfies Record<SortieMode, [string, string]>;
 
 export function WaveTrack({
   s,
@@ -19,10 +26,13 @@ export function WaveTrack({
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
 }) {
-  const hasArmy = s.units.some((u) => u.ranch === undefined);
+  const [choosing, choose] = useState(false);
+  const army = s.units.filter((u) => u.ranch === undefined).length;
+  const enoughForNext = army >= (s.result === "lost" ? s.recovery.minimum : 1);
   const fighting = s.result === "fight";
   const start = Math.floor((s.wave - 1) / chapterSize) * chapterSize + 1;
-  const pending = s.result === "won" ? nextBattle(s) : null;
+  const pending = scheduledBattle(s);
+  const upcoming = Math.min(maxWave, s.best + 1);
   const active = fighting || s.restart > 0;
   const move = (offset: number) =>
     send({ type: "selectWave", wave: s.wave + offset });
@@ -45,15 +55,21 @@ export function WaveTrack({
               { length: Math.min(chapterSize, maxWave - start + 1) },
               (_, i) => {
                 const wave = start + i;
+                const status =
+                  wave <= s.best
+                    ? "攻略済み"
+                    : wave === upcoming
+                      ? "最新の未攻略"
+                      : "未解放";
                 return (
                   <li
                     key={wave}
                     className={bossWave(wave) ? "bossDot" : undefined}
                     aria-current={s.wave === wave ? "step" : undefined}
                     data-cleared={wave <= s.best}
-                    aria-label={
-                      waveLabel(wave) + (wave <= s.best ? " 攻略済み" : "")
-                    }
+                    data-frontier={wave === upcoming && wave > s.best}
+                    data-tip={`Wave ${waveLabel(wave)} · ${status}`}
+                    aria-label={waveLabel(wave) + " " + status}
                   />
                 );
               },
@@ -69,41 +85,73 @@ export function WaveTrack({
           ›
         </button>
       </div>
-      <select
+      <button
         aria-label="出撃モード"
-        value={s.sortieMode}
+        aria-expanded={choosing && !fighting}
         disabled={fighting}
-        onChange={(event) =>
-          send({ type: "sortieMode", mode: event.target.value as SortieMode })
-        }
+        onClick={() => choose(!choosing)}
       >
-        <option value="single">単発出撃</option>
-        <option value="advance">自動攻略</option>
-        <option value="repeat">自動周回</option>
-      </select>
+        {modeOptions[s.sortieMode][0]} <span aria-hidden="true">▾</span>
+      </button>
+      {choosing && !fighting && (
+        <div
+          className="mode-popover"
+          role="dialog"
+          aria-label="出撃モードを選択"
+        >
+          <div className="panel-heading">
+            <b>出撃モード</b>
+            <button
+              className="cross"
+              aria-label="出撃モードを閉じる"
+              onClick={() => choose(false)}
+            >
+              ×
+            </button>
+          </div>
+          {(Object.keys(modeOptions) as SortieMode[]).map((mode) => (
+            <button
+              key={mode}
+              aria-pressed={s.sortieMode === mode}
+              onClick={() => {
+                send({ type: "sortieMode", mode });
+                choose(false);
+              }}
+            >
+              <b>{modeOptions[mode][0]}</b>
+              <small>{modeOptions[mode][1]}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {!fighting && s.lastDefeatedWave > 0 && (
+        <small className="sortie-status">
+          前回の敗北 Wave {waveLabel(s.lastDefeatedWave)} ・ 次回 Wave{" "}
+          {waveLabel(pending ?? s.wave)}
+        </small>
+      )}
       {pending && s.restart > 0 && (
         <span className="wave-countdown">
           Wave {waveLabel(pending)}{" "}
-          {hasArmy
+          {enoughForNext
             ? `まで ${Math.ceil((s.restart * stepMs) / 1000)}秒`
             : "の補充待ち"}
         </span>
       )}
+      <button
+        className={active ? "stop-sortie" : "start-sortie"}
+        disabled={active ? s.sortieStopped : !army}
+        onClick={() =>
+          send(active ? { type: "stopSortie" } : { type: "wave", wave: s.wave })
+        }
+      >
+        {active ? (s.sortieStopped ? "停止予約中" : "出撃停止") : "出撃開始"}
+      </button>
       {s.sortieStopped && fighting && (
-        <span aria-live="polite">停止予約中。戦闘終了後に停止します</span>
+        <small className="sortie-status" role="status">
+          戦闘終了後に停止
+        </small>
       )}
-      <button
-        disabled={active || !hasArmy}
-        onClick={() => send({ type: "wave", wave: s.wave })}
-      >
-        出撃開始
-      </button>
-      <button
-        disabled={!active || s.sortieStopped}
-        onClick={() => send({ type: "stopSortie" })}
-      >
-        {fighting ? "停止予約" : "出撃停止"}
-      </button>
     </>
   );
 }

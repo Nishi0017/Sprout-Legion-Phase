@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { CSSProperties } from "react";
 import { fighters } from "../content/rules";
 import { skillIds, skills, type SkillId } from "../content/skills";
@@ -5,9 +6,9 @@ import type { State } from "../core/game";
 import { hasSkill, skillBlock, skillGoals } from "../core/skills";
 import { SkillViewport } from "./SkillViewport";
 
-const columnWidth = 318;
-const rowHeight = 248;
-const cardWidth = 224;
+const columnWidth = 208;
+const rowHeight = 134;
+const cardWidth = 136;
 const columns = 1 + Math.max(...skillIds.map((id) => skills[id].column));
 const rows = 1 + Math.max(...skillIds.map((id) => skills[id].row));
 
@@ -39,6 +40,8 @@ export function SkillTree({
   s: State;
   unlock: (id: SkillId) => void;
 }) {
+  const [selected, choose] = useState<SkillId | null>(null);
+  const detail = selected ? skills[selected] : null;
   return (
     <section className="skill-section" aria-label="スキルツリー">
       <h3>スキルツリー</h3>
@@ -71,8 +74,6 @@ export function SkillTree({
             const skill = skills[id];
             const known = hasSkill(s, id);
             const block = skillBlock(s, id);
-            const goals = skillGoals(s, id);
-            const soul = skill.soul;
             return (
               <article
                 key={id}
@@ -80,44 +81,67 @@ export function SkillTree({
                 data-state={known ? "known" : block ? "locked" : "ready"}
                 style={{ gridColumn: skill.column + 1, gridRow: skill.row + 1 }}
               >
-                <h4>{skill.name}</h4>
-                <small>{skill.effect}</small>
-                {known ? (
-                  <b className="skill-complete">解放済み</b>
-                ) : (
-                  <>
-                    <ul>
-                      {skill.parents
-                        .filter((parent) => !hasSkill(s, parent))
-                        .map((parent) => (
-                          <li key={parent}>前提 {skills[parent].name}</li>
-                        ))}
-                      {goals.map(({ label, count, need }) => (
-                        <li key={label} data-ready={count >= need}>
-                          {label} {Math.min(count, need)}/{need}
-                        </li>
-                      ))}
-                      {soul && (
-                        <li data-ready={s.souls[soul.species] >= soul.count}>
-                          {fighters[soul.species].name}の魂 所持{" "}
-                          {s.souls[soul.species]} / 必要 {soul.count}
-                        </li>
-                      )}
-                    </ul>
-                    <button
-                      onClick={() => unlock(id)}
-                      disabled={!!block}
-                      aria-label={skill.name + "を解放"}
-                    >
-                      {skill.cost ? `解放 ${skill.cost} G` : "解放"}
-                    </button>
-                  </>
-                )}
+                <h4>
+                  <button
+                    className="skill-pick"
+                    data-tip={`${skill.effect}。詳細と解放条件は選択して確認できます。`}
+                    onClick={() => choose(id)}
+                    aria-pressed={selected === id}
+                  >
+                    <span aria-hidden="true">
+                      {known ? "●" : block ? "◇" : "◆"}{" "}
+                    </span>
+                    {skill.name}
+                  </button>
+                </h4>
               </article>
             );
           })}
         </div>
       </SkillViewport>
+      {detail && selected && (
+        <div className="skill-detail" role="region" aria-label="選択した研究">
+          <h4>{detail.name}</h4>
+          <p>{detail.effect}</p>
+          {hasSkill(s, selected) ? (
+            <b className="skill-complete">解放済み</b>
+          ) : (
+            <>
+              <ul>
+                {detail.parents.map((parent) => (
+                  <li key={parent} data-ready={hasSkill(s, parent)}>
+                    前提 {skills[parent].name} ·{" "}
+                    {hasSkill(s, parent) ? "解放済み" : "未解放"}
+                  </li>
+                ))}
+                {skillGoals(s, selected).map(({ label, count, need }) => (
+                  <li key={label} data-ready={count >= need}>
+                    {label} {Math.min(count, need)}/{need}
+                  </li>
+                ))}
+                {detail.soul && (
+                  <li
+                    data-ready={
+                      s.souls[detail.soul.species] >= detail.soul.count
+                    }
+                  >
+                    {fighters[detail.soul.species].name}の魂 所持{" "}
+                    {s.souls[detail.soul.species]} / 必要 {detail.soul.count}
+                  </li>
+                )}
+              </ul>
+              <p>{skillBlock(s, selected) || "解放できます"}</p>
+              <button
+                onClick={() => unlock(selected)}
+                disabled={!!skillBlock(s, selected)}
+                aria-label={detail.name + "を解放"}
+              >
+                {detail.cost ? `解放 ${detail.cost} G` : "解放"}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }

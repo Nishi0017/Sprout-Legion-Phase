@@ -1,5 +1,6 @@
+import { supportRules } from "../content/renown";
 import { useState } from "react";
-import { eras, labRules, recipes, type Life } from "../content/life";
+import { eras, recipes, type Life } from "../content/life";
 import {
   affinity,
   crops,
@@ -46,7 +47,7 @@ function acquisition(kind: Species) {
   }
   const recipe = recipes[kind as Life];
   return {
-    source: `生命研究所・${recipe.site}`,
+    source: `生産施設・${recipe.site === "工房" ? "製造工房" : recipe.site === "培養槽" ? "培養施設" : recipe.site}`,
     condition: `里の生命研究所で研究員を雇用し、「${eras[recipe.era]}」に到達。`,
     action: `生産時間 ${(recipe.ticks * stepMs) / 1000} 秒。`,
   };
@@ -54,11 +55,11 @@ function acquisition(kind: Species) {
 
 const abilities: Partial<Record<Species, string>> = {
   mash: "前線で敵の攻撃を引き受ける。",
-  turtle: "前線で敵の攻撃を引き受ける。",
-  fairy: `範囲内の傷ついた味方を ${labRules.heal} HP回復。`,
-  queen: `範囲内の傷ついた味方を ${labRules.heal} HP回復。`,
-  forge: `前線にいる間、味方の攻撃力 +${labRules.boost}。`,
-  mist: `前線にいる間、敵が味方に与える基礎ダメージ −${labRules.weak}。`,
+  turtle: `近くの味方が受ける巻き込みダメージ −${supportRules.turtleGuard}%。`,
+  fairy: `範囲内の味方を ${supportRules.flowerBase} HP回復。時代と継続軍団研究で回復量が増加。`,
+  queen: `範囲内の味方を最大HPの ${supportRules.starHeal}% 回復。`,
+  forge: `近くの味方の基礎攻撃力 +${supportRules.forgeFlat}、攻撃力 +${supportRules.forgeAttack}%。`,
+  mist: `近くの敵の攻撃力 −${supportRules.mistWeakness}%。`,
 };
 
 export function Bestiary({
@@ -97,89 +98,92 @@ export function Bestiary({
       {foundOnly && !s.stats.discovered.length && (
         <p>仲間を生産すると図鑑に記録されます。</p>
       )}
-      {species.map((kind) => {
-        const discovered = s.stats.discovered.includes(kind);
-        const unread = s.stats.unreadDiscoveries.includes(kind);
-        if (foundOnly && !discovered) return null;
-        const art = portrait(kind);
-        if (!discovered)
+      <div className="catalog-grid">
+        {species.map((kind) => {
+          const discovered = s.stats.discovered.includes(kind);
+          const unread = s.stats.unreadDiscoveries.includes(kind);
+          if (foundOnly && !discovered) return null;
+          const art = portrait(kind);
+          if (!discovered)
+            return (
+              <article
+                className="economy-card catalog-card catalog-hidden"
+                key={kind}
+                aria-label="未発見"
+              >
+                {art && (
+                  <span className="catalog-silhouette">
+                    <img src={art} alt="" />
+                  </span>
+                )}
+                <span>未発見</span>
+              </article>
+            );
+          const fighter = fighters[kind];
+          const access = acquisition(kind);
           return (
             <article
-              className="economy-card catalog-card catalog-hidden"
+              className="economy-card catalog-card"
               key={kind}
-              aria-label="未発見"
+              aria-label={fighter.name}
             >
-              {art && (
-                <span className="catalog-silhouette">
-                  <img src={art} alt="" />
-                </span>
-              )}
-              <span>未発見</span>
+              <details
+                onToggle={(event) => {
+                  if (unread && event.currentTarget.open) read(kind);
+                }}
+              >
+                <summary
+                  data-tip={`${fighter.name} · ${fighter.role}。入手方法: ${access.source}`}
+                >
+                  {art && <img src={art} alt="" />}
+                  <span>
+                    <b>{fighter.name}</b>
+                    {unread && <span className="catalog-new">NEW</span>}
+                    <small>{affinity[kind]}属性</small>
+                  </span>
+                  <span className="catalog-state">発見済み</span>
+                </summary>
+                <p>
+                  <b>{access.source}</b>　{access.condition}
+                </p>
+                <p>{access.action}</p>
+                {Object.hasOwn(recipes, kind) && (
+                  <Requirements
+                    s={s}
+                    needs={recipeInputs(kind as Life)}
+                    sources={false}
+                  />
+                )}
+                {abilities[kind] && <p>{abilities[kind]}</p>}
+                <p>
+                  寿命 {lifetimeSeconds(s, kind)} 秒 ・ 生産{" "}
+                  {s.stats.produced[kind] ?? 0} 体 ・ 討伐{" "}
+                  {s.stats.kills[kind] ?? 0} 体
+                </p>
+                <p>{fighter.role}</p>
+                <dl className="catalog-metrics">
+                  <div>
+                    <dt>HP</dt>
+                    <dd>{fighter.hp}</dd>
+                  </div>
+                  <div>
+                    <dt>攻撃</dt>
+                    <dd>{fighter.damage}</dd>
+                  </div>
+                  <div>
+                    <dt>射程</dt>
+                    <dd>{fighter.range}</dd>
+                  </div>
+                  <div>
+                    <dt>攻撃間隔</dt>
+                    <dd>{(fighter.interval * stepMs) / 1000}秒</dd>
+                  </div>
+                </dl>
+              </details>
             </article>
           );
-        const fighter = fighters[kind];
-        const access = acquisition(kind);
-        return (
-          <article
-            className="economy-card catalog-card"
-            key={kind}
-            aria-label={fighter.name}
-          >
-            <details
-              onToggle={(event) => {
-                if (unread && event.currentTarget.open) read(kind);
-              }}
-            >
-              <summary>
-                {art && <img src={art} alt="" />}
-                <span>
-                  <b>{fighter.name}</b>
-                  {unread && <span className="catalog-new">NEW</span>}
-                  <small>
-                    {fighter.role} ・ {affinity[kind]}属性
-                  </small>
-                </span>
-                <span className="catalog-state">発見済み</span>
-              </summary>
-              <p>
-                <b>{access.source}</b>　{access.condition}
-              </p>
-              <p>{access.action}</p>
-              {Object.hasOwn(recipes, kind) && (
-                <Requirements
-                  s={s}
-                  needs={recipeInputs(kind as Life)}
-                  sources={false}
-                />
-              )}
-              {abilities[kind] && <p>{abilities[kind]}</p>}
-              <p>
-                寿命 {lifetimeSeconds(s, kind)} 秒 ・ 生産{" "}
-                {s.stats.produced[kind] ?? 0} 体 ・ 討伐{" "}
-                {s.stats.kills[kind] ?? 0} 体
-              </p>
-            </details>
-            <dl className="catalog-metrics">
-              <div>
-                <dt>HP</dt>
-                <dd>{fighter.hp}</dd>
-              </div>
-              <div>
-                <dt>攻撃</dt>
-                <dd>{fighter.damage}</dd>
-              </div>
-              <div>
-                <dt>射程</dt>
-                <dd>{fighter.range}</dd>
-              </div>
-              <div>
-                <dt>攻撃間隔</dt>
-                <dd>{(fighter.interval * stepMs) / 1000}秒</dd>
-              </div>
-            </dl>
-          </article>
-        );
-      })}
+        })}
+      </div>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { passivePercent } from "./renown";
 import { fighters, maxWave, priceGrowth, type Species } from "../content/rules";
 import { goldValue } from "./gold";
 import type { State } from "./game";
@@ -32,7 +33,15 @@ export const previousAllyHP = (
   (kind === "slime" && hasSkill(s, "slimeGuard") ? 3 : 0);
 
 export const maxAllyHP = (s: State, kind: Species, level = s.frontierLevel) =>
-  Math.min(maxWave, previousAllyHP(s, kind, level) * frontierFactor(level));
+  Math.min(
+    maxWave,
+    Math.floor(
+      (previousAllyHP(s, kind, level) *
+        frontierFactor(level) *
+        (100 + passivePercent(s, "hp"))) /
+        100,
+    ),
+  );
 
 export function frontierBlock(s: State) {
   if (s.lab.era < 3 || !hasSkill(s, "frontier"))

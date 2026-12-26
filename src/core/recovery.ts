@@ -1,3 +1,4 @@
+import { goldValue } from "./gold";
 import type { State } from "./game";
 
 export const recoveryModes = ["manual", "fallback", "retry", "pause"] as const;
@@ -18,5 +19,24 @@ export function purchasesPaused(s: State) {
     s.recovery.mode === "pause" &&
     (s.sortieStopped || s.sortieMode === "single") &&
     (s.preparing || s.result === "lost")
+  );
+}
+
+// Keep the next purchase's cost in reserve while existing production can replenish the army.
+export function hasReinforcements(s: State) {
+  return (
+    s.units.some((u) => u.ranch === undefined) ||
+    s.plots.some((p) => p.stage !== "empty") ||
+    s.sites.some(
+      ({ batch }) =>
+        batch &&
+        ((batch.remaining > 0 && !batch.nursery) || batch.ready.length > 0),
+    )
+  );
+}
+
+export function preservesProductionFunds(s: State, cost: number) {
+  return (
+    cost > 0 && goldValue(s.money) < BigInt(cost * 2) && hasReinforcements(s)
   );
 }

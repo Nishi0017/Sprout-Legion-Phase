@@ -1,3 +1,5 @@
+import { factories } from "./factories";
+import { mineRules } from "./mine";
 import { life } from "./life";
 export const stepMs = 100;
 export const waveDelay = 30;
@@ -116,10 +118,7 @@ export function special(k: string): k is Method {
 }
 export const specialists = Object.keys(methods) as Method[];
 export const villageRules = {
-  craftCost: 1,
   wave: 3,
-  feed: 4,
-  gear: 3,
   limit: 60,
   fryCost: 2,
   rare: 12,
@@ -182,11 +181,13 @@ export const allyLife = {
   researchSeconds: 15,
 };
 export const buildings = {
+  ...factories,
   ...methods,
   bed: { name: "畑", cost: 60 },
   road: { name: "道路", cost: 10 },
   house: { name: "住宅", cost: 160 },
   store: { name: "倉庫", cost: 100 },
+  mine: mineRules,
 };
 export type Building = keyof typeof buildings;
 export const priceGrowth = {

@@ -1,3 +1,7 @@
+import { buildingHelp } from "../content/help";
+import { isFactory } from "../content/factories";
+import { factoryUnlocked } from "../core/factories";
+import { MineOperation } from "./Mines";
 import { useLayoutEffect, useState } from "react";
 import { buildings, economy, special, type Building } from "../content/rules";
 import {
@@ -19,6 +23,7 @@ type Props = {
   send: (action: Parameters<typeof command>[1]) => boolean;
   close: () => void;
   initialKind?: Building;
+  initialTile?: number;
 };
 
 export function Construction({
@@ -27,8 +32,9 @@ export function Construction({
   send,
   close,
   initialKind,
+  initialTile,
 }: Props) {
-  const [tile, select] = useState<number | null>(null);
+  const [tile, select] = useState<number | null>(initialTile ?? null);
   const [tool, setTool] = useState<Tool | null>(
     initialKind ? { kind: initialKind } : null,
   );
@@ -98,7 +104,13 @@ export function Construction({
     <div className="construction-toolbar" role="group" aria-label="マップ建設">
       <div className="construction-heading">
         <b>建設モード</b>
-        <button onClick={close}>建設を終了</button>
+        <button
+          className="cross"
+          aria-label={source === null ? "建設モードを終了" : "移動モードを終了"}
+          onClick={close}
+        >
+          ×
+        </button>
       </div>
       <div
         className="construction-palette"
@@ -109,13 +121,17 @@ export function Construction({
           施設の管理
         </button>
         {(Object.keys(buildings) as Building[])
-          .filter(
-            (building) =>
-              !special(building) || state.studies.includes(building),
+          .filter((building) =>
+            isFactory(building)
+              ? factoryUnlocked(state, building)
+              : building === "mine"
+                ? !!state.best
+                : !special(building) || state.studies.includes(building),
           )
           .map((building) => (
             <button
               key={building}
+              data-tip={buildingHelp[building]}
               aria-pressed={!!tool && "kind" in tool && tool.kind === building}
               onClick={() => choose({ kind: building })}
             >
@@ -124,6 +140,7 @@ export function Construction({
             </button>
           ))}
       </div>
+      {!tool && site?.mine && <MineOperation site={site} />}
       <div className="construction-actions">
         <div
           aria-live="polite"
@@ -155,11 +172,14 @@ export function Construction({
           {tool ? (
             <>
               {tile !== null && (
-                <button disabled={!action || !!error} onClick={place}>
+                <button
+                  disabled={!action || !!error}
+                  data-tip={kind && buildingHelp[kind]}
+                  onClick={place}
+                >
                   {source === null ? "ここに建設" : "ここに移動"}
                 </button>
               )}
-              <button onClick={() => choose(null)}>取消</button>
             </>
           ) : site ? (
             <>
@@ -168,6 +188,7 @@ export function Construction({
               </button>
               {site.level < economy.maxLevel && (
                 <button
+                  data-tip={buildingHelp[site.kind]}
                   onClick={() => {
                     if (send({ type: "level", tile: site.tile }))
                       setFeedback(
@@ -175,11 +196,16 @@ export function Construction({
                       );
                   }}
                 >
-                  強化 {displayGold(buildingUpgradeCost(site))} G
+                  強化 {displayGold(buildingUpgradeCost(state, site))} G
                 </button>
               )}
               <button
                 onClick={() => {
+                  if (
+                    site.mine?.cycle &&
+                    !window.confirm("進行中の採掘を中止して撤去しますか？")
+                  )
+                    return;
                   if (send({ type: "remove", tile: site.tile }))
                     setFeedback("施設を撤去しました");
                 }}

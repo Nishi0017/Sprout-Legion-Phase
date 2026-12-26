@@ -1,3 +1,33 @@
+import { isFactory, type FactoryKind } from "../content/factories";
+import {
+  advanceFactories,
+  factoryCommand,
+  factoryWorkerUnlocked,
+  startBasicFactories,
+  startFactory,
+  type FactoryAction,
+} from "./factories";
+import {
+  autoSelling,
+  invalidateAllocation,
+  freeIngredient,
+  sellMaterial,
+  syncAllocation,
+} from "./allocation";
+import { materials } from "./materials";
+import {
+  passivePercent,
+  renown,
+  resetPassives,
+  studyTap,
+  tapDamage,
+  trainPassive,
+} from "./renown";
+import { supportRules, tapRules, type Passive } from "../content/renown";
+import { advanceMines } from "./mine";
+import { boost, buyPotion, productionSteps, shop, usePotion } from "./potions";
+import type { Potion } from "../content/potions";
+import { claimMissions } from "./missions";
 import {
   enemies,
   enemyKind,
@@ -10,12 +40,15 @@ import {
 import type { SkillId } from "../content/skills";
 import { hasSkill, unlockSkill } from "./skills";
 import { frontierFactor, maxAllyHP, studyFrontier } from "./frontier";
+import type { ProductionCost, RefundableResource } from "./productionCost";
 import { expireAllies, newAlly } from "./allies";
 import {
   defaultRecovery,
   recoveryMaximum,
   recoveryModes,
   recoveryWave,
+  hasReinforcements,
+  preservesProductionFunds,
   type RecoveryPolicy,
 } from "./recovery";
 import {
@@ -29,11 +62,11 @@ import type { BattleListener } from "./battleEvents";
 import { collect, drop, groundMaterials } from "./drops";
 import type { Tutorial } from "./tutorial";
 import { advanceLab, operate, type LabAction } from "./life";
-import { labRules } from "../content/life";
 import {
   growVillage,
   parentSeed,
   routeParent,
+  needsParent,
   village,
   villageCommand,
   type VillageAction,
@@ -45,6 +78,8 @@ import {
   point,
   beds,
   residents,
+  transitMaterials,
+  holdLimit,
   entrance,
   manage,
   transport,
@@ -66,12 +101,22 @@ import {
   previousWaveDefinition,
   maxWave,
   waveDelay,
+  waveLabel,
+  bossWave,
   gate,
 } from "../content/rules";
 import { hireCost, release, work, type Worker } from "./workers";
 export type Tool = keyof typeof jobs;
-export type Job = Tool | Method | "farmer";
+export type Job = Tool | Method | "farmer" | FactoryKind;
 type Action =
+  | FactoryAction
+  | { type: "trainPassive"; id: Passive }
+  | { type: "resetPassives" }
+  | { type: "studyTap" }
+  | { type: "tapEnemy"; id: number; now: number }
+  | { type: "claimMissions"; id?: string; special?: boolean; series?: string }
+  | { type: "buyPotion"; id: Potion }
+  | { type: "usePotion"; id: Potion; now: number }
   | { type: "unlockSkill"; id: SkillId }
   | { type: "skipGuide" }
   | { type: "readDiscovery"; species: Species }
@@ -95,8 +140,12 @@ type Action =
   | { type: "stopSortie" };
 export type Unit = {
   home?: number;
+  cost?: ProductionCost;
+  deployed?: true;
+  waitHalf?: true;
   expires?: number;
   enemy?: EnemyKind;
+  windup?: { x: number; y: number; until: number; gate: boolean };
   ranch?: number;
   crop: Species;
   id: number;
@@ -112,11 +161,22 @@ export type SortieMode = (typeof sortieModes)[number];
 export type State = ReturnType<typeof village> &
   ReturnType<typeof estate> & {
     tutorial: Tutorial;
+    missionClaims: Record<string, true>;
+    shop: ReturnType<typeof shop>;
+    battleBountyExtra: string;
+    renown: ReturnType<typeof renown>;
+    tappedBattle?: true;
+    tapReadyAt: number;
+    refundRemainder: Partial<Record<RefundableResource, number>>;
+    refundOverflow: number;
+    automaticBattle?: true;
+    waveStreaks: { wave: number; wins: number }[];
     awayWave: number;
     recovery: RecoveryPolicy;
     frontierLevel: number;
     skills: SkillId[];
     lastCleared: number;
+    lastDefeatedWave: number;
     money: string;
     stats: Statistics;
     workers: Worker[];
@@ -145,11 +205,20 @@ export function initial(): State {
     ...estate(),
     ...village(),
     tutorial: "intro",
+    missionClaims: {},
+    shop: shop(),
+    battleBountyExtra: "0",
+    renown: renown(),
+    tapReadyAt: 0,
+    refundRemainder: {},
+    refundOverflow: 0,
+    waveStreaks: [],
     awayWave: -1,
     recovery: { ...defaultRecovery },
     frontierLevel: 0,
     skills: [],
     lastCleared: 0,
+    lastDefeatedWave: 0,
     money: String(farm.gold),
     stats: statistics(),
     workers: [],
@@ -163,7 +232,7 @@ export function initial(): State {
     best: 0,
     gateHP: gate.hp,
     result: "idle",
-    sortieMode: "single",
+    sortieMode: "advance",
     sortieStopped: false,
     discardedMaterials: 0,
     clock: 0,
@@ -173,14 +242,14 @@ export function initial(): State {
     preparing: false,
   };
 }
-export function rescue(s: State) {
+export function rescue(s: State, suspended = false) {
   return (
-    s.result !== "fight" &&
+    (s.result !== "fight" || suspended) &&
     goldValue(s.money) < farm.price &&
     !s.held.length &&
-    !s.stock &&
+    !freeIngredient(s, "stock") &&
     !groundMaterials(s) &&
-    !s.cart.load &&
+    !transitMaterials(s) &&
     !s.units.length &&
     s.plots.every((p) => p.stage === "empty")
   );
@@ -188,6 +257,30 @@ export function rescue(s: State) {
 function unit(s: State, x: number, y: number, hp: number): Unit {
   return { crop: "slime", id: s.nextId++, x, y, hp, cool: 0, hit: 0 };
 }
+const stabilityWins = 3;
+export const stableWave = (s: State) =>
+  s.waveStreaks.reduce(
+    (best, { wave, wins }) =>
+      wins >= stabilityWins && wave <= s.best ? Math.max(best, wave) : best,
+    0,
+  );
+
+function recordWaveResult(s: State, won: boolean) {
+  const index = s.waveStreaks.findIndex((entry) => entry.wave === s.wave);
+  if (!won) {
+    if (index >= 0) s.waveStreaks.splice(index, 1);
+  } else if (s.automaticBattle && !s.tappedBattle && s.wave <= s.best) {
+    const previous = index >= 0 ? s.waveStreaks.splice(index, 1)[0].wins : 0;
+    s.waveStreaks.push({
+      wave: s.wave,
+      wins: Math.min(stabilityWins, previous + 1),
+    });
+    if (s.waveStreaks.length > 32) s.waveStreaks.shift();
+  }
+  delete s.automaticBattle;
+  delete s.tappedBattle;
+}
+
 export function battleDefinition(s: State) {
   return s.legacyBattle
     ? previousWaveDefinition(s.wave)
@@ -198,9 +291,21 @@ export function nextBattle(s: State) {
   if (s.sortieMode === "repeat") return s.wave;
   return s.wave < maxWave ? s.wave + 1 : null;
 }
-function begin(s: State, w: number) {
+export function scheduledBattle(s: State) {
+  if (s.sortieStopped || !s.restart) return null;
+  if (s.result === "lost") return recoveryWave(s);
+  if (s.result === "idle" || s.sortieMode === "single") return s.wave;
+  return nextBattle(s);
+}
+export function begin(s: State, w: number, automatic = false) {
+  s.battleBountyExtra = "0";
+  delete s.tappedBattle;
+  s.automaticBattle = automatic || undefined;
+  for (const u of s.units)
+    if (u.ranch === undefined && u.x >= gate.x) u.deployed = true;
   delete s.legacyBattle;
   s.wave = w;
+  s.lastDefeatedWave = 0;
   s.gateHP = gate.hp;
   s.result = "fight";
   s.restart = 0;
@@ -226,7 +331,29 @@ export function command(
   a: Action,
   farmOnly = false,
   farmer = false,
+  offline = false,
+  show?: BattleListener,
 ): string {
+  invalidateAllocation(s);
+  if (
+    a.type === "produceFactory" ||
+    a.type === "pauseFactory" ||
+    a.type === "factoryRecipe" ||
+    a.type === "factoryPriority"
+  )
+    return factoryCommand(s, a);
+
+  if (a.type === "tapEnemy")
+    return offline
+      ? "離席中はタップできません"
+      : tapEnemy(s, a.id, a.now, show);
+  if (a.type === "trainPassive") return trainPassive(s, a.id);
+  if (a.type === "resetPassives") return resetPassives(s);
+  if (a.type === "studyTap") return studyTap(s);
+  if (a.type === "claimMissions")
+    return claimMissions(s, a.id, a.special, a.series);
+  if (a.type === "buyPotion") return buyPotion(s.shop, a.id);
+  if (a.type === "usePotion") return usePotion(s.shop, a.id, a.now);
   if (a.type === "unlockSkill") return unlockSkill(s, a.id);
   if (a.type === "frontierStudy") return studyFrontier(s);
   if (a.type === "readDiscovery") {
@@ -247,12 +374,13 @@ export function command(
   if (
     a.type === "advance" ||
     a.type === "study" ||
-    a.type === "craft" ||
     a.type === "tend" ||
     a.type === "pauseSite" ||
+    a.type === "productionPriority" ||
+    a.type === "parentMode" ||
     a.type === "retire"
   ) {
-    const error = villageCommand(s, a);
+    const error = villageCommand(s, a, offline);
     if (!error && "tile" in a) {
       const target =
         s.plots.length + s.sites.findIndex((b) => b.tile === a.tile);
@@ -280,10 +408,12 @@ export function command(
     return "";
   }
   if (a.type === "hire") {
+    if (isFactory(a.job) && !factoryWorkerUnlocked(s, a.job))
+      return "施設が未解放です";
     if (
       special(a.job)
         ? !s.studies.includes(a.job)
-        : a.job !== "farmer" && !Object.hasOwn(jobs, a.job)
+        : a.job !== "farmer" && !isFactory(a.job) && !Object.hasOwn(jobs, a.job)
     )
       return "職種が無効です";
     if (!beds(s)) return "先に住宅を建設してください";
@@ -356,8 +486,6 @@ export function command(
     if (!sortieModes.includes(a.mode)) return "出撃モードが無効です";
     if (s.result === "fight") return "戦闘終了までお待ちください";
     s.sortieMode = a.mode;
-    s.sortieStopped = true;
-    s.restart = 0;
     return "";
   }
   if (a.type === "stopSortie") {
@@ -377,10 +505,7 @@ export function command(
       s.wave = a.wave;
       s.result = "idle";
       s.gateHP = gate.hp;
-      s.restart = 0;
-      s.preparing = true;
-      s.sortieStopped = true;
-      if (a.wave <= s.best) s.sortieMode = "repeat";
+      s.preparing = s.sortieStopped || !s.restart;
       return "";
     }
     s.sortieStopped = false;
@@ -394,12 +519,18 @@ export function command(
   if (a.type === "plant") {
     if (p.stage !== "empty") return "空いた畑を選んでください";
     const money = goldValue(s.money);
-    const emergency = rescue(s);
-    const kind = emergency
-      ? "slime"
-      : farmer && parentSeed(s)
-        ? "mash"
-        : p.plan;
+    const emergency = rescue(s, offline && farmOnly);
+    let kind = emergency ? "slime" : farmer && parentSeed(s) ? "mash" : p.plan;
+    if (
+      offline &&
+      !emergency &&
+      money >= farm.price &&
+      money < crops[kind].price &&
+      !hasReinforcements(s)
+    )
+      kind = "slime";
+    if (offline && !emergency && preservesProductionFunds(s, crops[kind].price))
+      return "離席中の資金温存";
     if (emergency && !farmOnly) {
       s.wave = 1;
       s.result = "idle";
@@ -413,7 +544,8 @@ export function command(
     } else if (!emergency && money < crops[kind].price)
       return "資金不足です。育成・出撃を進めましょう";
     else if (!emergency) funds(s, "seed", crops[kind].price);
-    p.emergency = money < farm.price;
+    p.seedCost = emergency ? 0 : crops[kind].price;
+    p.emergency = emergency;
     p.crop = kind;
     p.stage = "seed";
   } else if (a.type === "water") {
@@ -426,7 +558,9 @@ export function command(
     const error = space(s, a.index);
     if (error) return error;
     const [x, y] = point(p.tile);
-    const u = { ...newAlly(s, p.crop, x, y), home: p.tile };
+    const cost = p.seedCost === undefined ? undefined : { gold: p.seedCost };
+    const u = { ...newAlly(s, p.crop, x, y, cost), home: p.tile };
+    delete p.seedCost;
     recordProduction(s, p.crop);
     if (wants(s, a.index)) s.held.push(u);
     else {
@@ -444,7 +578,6 @@ export function command(
       !s.preparing
     ) {
       if (s.tutorial === "intro") s.tutorial = "follow";
-      s.sortieMode = "single";
       begin(s, s.wave);
     }
   } else return "無効な操作です";
@@ -484,27 +617,55 @@ function enemyHit(s: State, target: Unit, attack: number, element: string) {
 }
 function walk(u: Unit, x: number, y: number, speed: number) {
   const dist = Math.hypot(x - u.x, y - u.y);
-  if (!dist) return;
-  const ratio = Math.min(1, speed / dist);
+  if (dist <= speed) {
+    u.x = x;
+    u.y = y;
+    return;
+  }
+  const ratio = speed / dist;
   u.x += (x - u.x) * ratio;
   u.y += (y - u.y) * ratio;
 }
 function deliverParents(s: State) {
-  if (!s.sites.some((b) => b.kind === "ranch")) {
+  const ranches = new Map(
+    s.sites.filter((b) => needsParent(b)).map((b) => [b.tile, b]),
+  );
+  if (!ranches.size) {
     for (const ally of s.units) if (ally.ranch !== undefined) delete ally.ranch;
     return;
   }
+  const inbound = new Set<number>();
+  const capacity = Math.max(0, holdLimit(s) - s.held.length);
+  for (const ally of s.units) {
+    if (ally.ranch === undefined) continue;
+    if (
+      !ranches.has(ally.ranch) ||
+      inbound.has(ally.ranch) ||
+      inbound.size >= capacity
+    )
+      delete ally.ranch;
+    else inbound.add(ally.ranch);
+  }
+  const staffed = s.workers.some((w) => w.job === "ranch");
+  const vacancies = [...ranches.values()].filter(
+    (b) => (staffed || b.batch?.seeking) && !inbound.has(b.tile),
+  );
+  let room = capacity - inbound.size;
   const delivered = new Set<number>();
   for (const ally of s.units) {
-    if (ally.ranch === undefined) routeParent(s, ally);
-    if (ally.ranch === undefined) continue;
-    const site = s.sites.find(
-      (b) => b.tile === ally.ranch && b.kind === "ranch",
-    );
-    if (!site?.batch || site.batch.parent || site.batch.paused) {
-      delete ally.ranch;
-      continue;
+    if (
+      ally.ranch === undefined &&
+      room &&
+      vacancies.length &&
+      ally.crop === "mash" &&
+      ally.x < gate.x
+    ) {
+      ally.ranch = vacancies.shift()!.tile;
+      room--;
     }
+    if (ally.ranch === undefined) continue;
+    const site = ranches.get(ally.ranch);
+    if (!site?.batch) continue;
     const [x, y] = point(site.tile);
     walk(ally, x, y, fighters[ally.crop].speed);
     if (Math.hypot(ally.x - x, ally.y - y) > 0.01) continue;
@@ -548,9 +709,11 @@ export function tick(
   farmOnly = false,
   show?: BattleListener,
   awayWave?: number,
+  now = Infinity,
+  researchBonus = awayWave === undefined ? 5 * boost(s.shop, "wisdom", now) : 0,
 ) {
   s.clock++;
-  expireAllies(s);
+  expireAllies(s, !farmOnly && s.result === "fight");
   if (s.drops.some((item) => item.expires <= s.clock))
     s.drops = s.drops.filter((item) => {
       if (item.expires > s.clock) return true;
@@ -558,52 +721,99 @@ export function tick(
       return false;
     });
   transport(s);
-  advanceLab(s);
-  growVillage(s);
-  for (const p of s.plots)
-    if (p.stage === "wet" && --p.left === 0) p.stage = "ready";
+  const production = productionSteps(
+    s.shop,
+    now,
+    passivePercent(s, "production"),
+  );
+  advanceLab(s, awayWave === undefined ? 5 : 2, production, researchBonus);
+  growVillage(s, production);
+  advanceFactories(s, production);
+  advanceMines(s, production);
+  syncAllocation(s);
+  startBasicFactories(s);
+  for (const p of s.plots) {
+    if (p.stage !== "wet") continue;
+    p.left = Math.max(0, p.left - production);
+    if (!p.left) p.stage = "ready";
+  }
   if (s.workers.length)
-    work(s, rescue(s), (type, index, manager) =>
-      special(type)
-        ? command(
-            s,
-            {
-              type: "tend",
-              tile: s.sites[index - s.plots.length].tile,
-              automatic: true,
-            },
-            farmOnly || awayWave !== undefined,
-          )
-        : command(
-            s,
-            { type, index },
-            farmOnly || awayWave !== undefined,
-            manager,
-          ),
+    work(
+      s,
+      rescue(s, farmOnly && awayWave !== undefined),
+      (type, index, manager) =>
+        isFactory(type)
+          ? startFactory(s, s.sites[index - s.plots.length], true)
+          : special(type)
+            ? command(
+                s,
+                {
+                  type: "tend",
+                  tile: s.sites[index - s.plots.length].tile,
+                  automatic: true,
+                },
+                farmOnly || awayWave !== undefined,
+                false,
+                awayWave !== undefined,
+              )
+            : command(
+                s,
+                { type, index },
+                farmOnly || awayWave !== undefined,
+                manager,
+                awayWave !== undefined,
+              ),
+      awayWave !== undefined,
     );
+  if (s.lab.auto || Object.keys(s.logistics.auto).length)
+    for (const material of materials)
+      if (autoSelling(s, material)) sellMaterial(s, material, true);
   deliverParents(s);
-  if (farmOnly) return;
+  if (farmOnly) {
+    for (const u of s.units)
+      if (u.ranch === undefined && (s.result !== "fight" || u.x < gate.x))
+        walk(u, gate.x, gate.y, fighters[u.crop].speed);
+    return;
+  }
   if (s.restart > 1) s.restart--;
   else if (s.restart === 1) {
-    const wave = s.result === "lost" ? recoveryWave(s) : nextBattle(s);
+    const wave = awayWave ?? scheduledBattle(s);
     const needed = s.result === "lost" ? s.recovery.minimum : 1;
     if (!wave) s.restart = 0;
-    else if (
-      (awayWave === undefined || wave === awayWave) &&
-      s.units.filter((u) => u.ranch === undefined).length >= needed
-    ) {
-      if (s.result === "lost") s.sortieMode = "repeat";
-      begin(s, wave);
+    else if (s.units.filter((u) => u.ranch === undefined).length >= needed) {
+      if (s.result === "lost") {
+        s.sortieMode = "repeat";
+        s.notice = `敗北から復帰。Wave ${waveLabel(wave)} の自動周回に切り替えました`;
+        s.noticeUntil = s.clock + 45;
+      }
+      begin(s, wave, true);
     }
   }
-  const def = battleDefinition(s);
-  for (const u of [...s.units, ...s.enemies]) {
+  for (const u of s.units) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
   }
-  const present = (crop: Species) =>
-    s.units.some((u) => u.crop === crop && u.x >= gate.x && u.hp > 0);
-  const boost = present("forge") ? labRules.boost : 0;
+  if (s.result !== "fight") {
+    for (const u of s.units)
+      if (u.ranch === undefined)
+        walk(u, gate.x, gate.y, fighters[u.crop].speed);
+    return;
+  }
+  const def = battleDefinition(s);
+  const attackPercent =
+    boost(s.shop, "courage", now) + passivePercent(s, "attack");
+  const fortune = boost(s.shop, "fortune", now) + passivePercent(s, "bounty");
+  for (const enemy of s.enemies) {
+    if (enemy.cool) enemy.cool--;
+    if (enemy.hit) enemy.hit--;
+  }
+  const supports = s.units.filter(
+    (u) =>
+      (u.crop === "forge" || u.crop === "mist" || u.crop === "turtle") &&
+      u.ranch === undefined &&
+      u.x >= gate.x &&
+      u.hp > 0,
+  );
   const strength = frontierFactor(s.frontierLevel);
   const thornBoost = hasSkill(s, "thornVolley") ? 2 : 0;
   const tanks = s.units.filter(
@@ -613,10 +823,15 @@ export function tick(
   for (const u of s.units) {
     if (u.ranch !== undefined) continue;
     const stats = fighters[u.crop];
-    if (u.x < gate.x || s.result !== "fight") {
+    if (u.x < gate.x) {
       walk(u, gate.x, gate.y, stats.speed);
       continue;
     }
+    u.deployed = true;
+    const lane =
+      (u.id % supportRules.lanes) - Math.floor(supportRules.lanes / 2);
+    const offset = gate.y + lane * supportRules.laneWidth - u.y;
+    u.y += Math.max(-stats.speed, Math.min(stats.speed, offset));
     if (stats.role === "回復" && !u.cool) {
       const ally = nearest(
         u,
@@ -628,7 +843,14 @@ export function tick(
       );
       if (ally) {
         const before = ally.hp;
-        ally.hp = Math.min(maxAllyHP(s, ally.crop), ally.hp + labRules.heal);
+        const maximum = maxAllyHP(s, ally.crop);
+        const heal =
+          u.crop === "queen"
+            ? Math.max(1, Math.floor((maximum * supportRules.starHeal) / 100))
+            : (supportRules.flowerBase +
+                s.lab.era * supportRules.flowerPerEra) *
+              strength;
+        ally.hp = Math.min(maximum, ally.hp + heal);
         show?.({
           kind: "heal",
           from: battlePoint(u),
@@ -646,9 +868,12 @@ export function tick(
         ? Infinity
         : front - (stats.range > 1 ? 2 : 0.15);
     if (Math.abs(e.x - u.x) > stats.range)
-      approach(u, Math.max(gate.x, Math.min(e.x, limit)), stats.speed);
+      walk(u, Math.max(gate.x, Math.min(e.x, limit)), u.y, stats.speed);
     else if (!u.cool) {
       const elementFactor = multiplier(affinity[u.crop], def.element);
+      const forged = supportNear(supports, "forge", u);
+      const attackFactor =
+        (100 + attackPercent + (forged ? supportRules.forgeAttack : 0)) / 100;
       const damage = hit(
         e,
         Math.min(
@@ -660,19 +885,18 @@ export function tick(
                 (u.crop === "thorn" ? thornBoost : 0) +
                 s.power +
                 s.frontierLevel +
-                boost) *
+                (forged ? supportRules.forgeFlat : 0)) *
                 strength *
-                elementFactor,
+                elementFactor *
+                attackFactor,
             ),
           ),
         ),
       );
       u.cool = stats.interval;
-      if (!e.hp) {
-        drop(s, e, null);
-        recordKill(s, u.crop, e.enemy);
-        gain(s, "bounty", def.bounty, "討伐");
-      }
+      const bounty = e.hp
+        ? undefined
+        : rewardKill(s, e, u.crop, def.bounty, fortune);
       show?.({
         kind: "damage",
         from: battlePoint(u),
@@ -681,11 +905,10 @@ export function tick(
         ranged: stats.range > 1,
         advantage: elementFactor > 1,
         defeated: !e.hp,
-        gold: !e.hp ? def.bounty : undefined,
+        gold: bounty,
       });
     }
   }
-  if (s.result !== "fight") return;
   s.enemies = s.enemies.filter((e) => e.hp);
   for (const e of s.enemies) {
     const kind = e.enemy ?? "sprig";
@@ -693,63 +916,203 @@ export function tick(
     const attack = s.legacyBattle
       ? combatValue(def.damage, profile.damage)
       : enemyDamage(def, s.wave, kind);
+    const area = s.legacyBattle ? undefined : enemyArea(kind, s.wave);
+    if (e.windup && area) {
+      if (s.clock < e.windup.until) continue;
+      const center = e.windup;
+      delete e.windup;
+      const victims = s.units.filter(
+        (u) =>
+          u.hp > 0 &&
+          u.x >= gate.x &&
+          u.ranch === undefined &&
+          (center.x - u.x) ** 2 + (center.y - u.y) ** 2 <= area.radius ** 2,
+      );
+      const primary = center.gate
+        ? undefined
+        : victims.reduce<Unit | undefined>(
+            (closest, u) =>
+              !closest ||
+              Math.hypot(center.x - u.x, center.y - u.y) <
+                Math.hypot(center.x - closest.x, center.y - closest.y)
+                ? u
+                : closest,
+            undefined,
+          );
+      const power = enemyPower(attack, e, supports);
+      if (center.gate) hitGate(s, e, power, show);
+      for (const victim of victims) {
+        const amount =
+          victim === primary
+            ? power
+            : power *
+              area.falloff *
+              (supportNear(supports, "turtle", victim)
+                ? (100 - supportRules.turtleGuard) / 100
+                : 1);
+        strike(s, e, victim, amount, def.element, profile.range > 1, show);
+      }
+      e.cool = profile.interval;
+      continue;
+    }
     const guard = nearest(
       e,
       tanks,
       (t) => Math.abs(e.x - t.x) <= profile.range,
     );
-    const target = guard ?? nearest(e, s.units, (u) => u.x >= gate.x);
+    const target =
+      guard ??
+      nearest(e, s.units, (u) => u.x >= gate.x && u.ranch === undefined);
     const x = target?.x ?? gate.x;
     if (Math.abs(e.x - x) > profile.range) approach(e, x, profile.speed);
     else if (!e.cool) {
-      if (target) {
-        const weakness = present("mist") ? labRules.weak : 0;
-        const area = s.legacyBattle ? undefined : enemyArea(kind, s.wave);
-        const damage = enemyHit(s, target, attack - weakness, def.element);
-        if (area)
-          for (const other of s.units)
-            if (
-              other !== target &&
-              other.hp > 0 &&
-              other.x >= gate.x &&
-              (target.x - other.x) ** 2 + (target.y - other.y) ** 2 <=
-                area.radius ** 2
-            )
-              enemyHit(
-                s,
-                other,
-                (attack - weakness) * area.falloff,
-                def.element,
-              );
-        show?.({
-          kind: "damage",
-          from: battlePoint(e),
-          to: battlePoint(target),
-          amount: damage,
-          radius: area?.radius,
-          ranged: profile.range > 1,
-          defeated: !target.hp,
-        });
-      } else {
-        const before = s.gateHP;
-        s.gateHP = Math.max(0, s.gateHP - attack);
-        if (s.gateHP < before)
-          show?.({
-            kind: "damage",
-            from: battlePoint(e),
-            to: battlePoint(gate),
-            amount: before - s.gateHP,
-          });
+      if (area)
+        e.windup = {
+          x,
+          y: target?.y ?? gate.y,
+          until: s.clock + area.windup,
+          gate: !target,
+        };
+      else {
+        const power = enemyPower(attack, e, supports);
+        if (target)
+          strike(s, e, target, power, def.element, profile.range > 1, show);
+        else hitGate(s, e, power, show);
+        e.cool = profile.interval;
       }
-      e.cool = profile.interval;
     }
   }
   s.units = s.units.filter((u) => u.hp);
+  settleBattle(s, def, show);
+}
+
+function supportNear(supports: Unit[], species: Species, target: Unit) {
+  return supports.some(
+    (u) =>
+      u.crop === species &&
+      u.hp > 0 &&
+      (u.x - target.x) ** 2 + (u.y - target.y) ** 2 <= supportRules.radius ** 2,
+  );
+}
+function enemyPower(base: number, e: Unit, supports: Unit[]) {
+  return supportNear(supports, "mist", e)
+    ? Math.max(1, Math.floor((base * (100 - supportRules.mistWeakness)) / 100))
+    : base;
+}
+function strike(
+  s: State,
+  enemy: Unit,
+  target: Unit,
+  attack: number,
+  element: string,
+  ranged: boolean,
+  show?: BattleListener,
+) {
+  const amount = enemyHit(s, target, attack, element);
+  show?.({
+    kind: "damage",
+    from: battlePoint(enemy),
+    to: battlePoint(target),
+    amount,
+    ranged,
+    defeated: !target.hp,
+  });
+}
+function hitGate(s: State, enemy: Unit, attack: number, show?: BattleListener) {
+  const before = s.gateHP;
+  s.gateHP = Math.max(0, s.gateHP - attack);
+  if (s.gateHP < before)
+    show?.({
+      kind: "damage",
+      from: battlePoint(enemy),
+      to: battlePoint(gate),
+      amount: before - s.gateHP,
+    });
+}
+
+function rewardKill(
+  s: State,
+  enemy: Unit,
+  species: Species | undefined,
+  base: Gold,
+  fortune: number,
+) {
+  drop(s, enemy, null);
+  const kind =
+    enemy.enemy ??
+    (bossWave(s.wave) && battleDefinition(s).count === 1 ? "warden" : "sprig");
+  recordKill(s, species, kind);
+  const firstBoss =
+    kind === "warden" &&
+    bossWave(s.wave) &&
+    s.wave > s.best &&
+    s.renown.unclearedBoss !== s.wave;
+  if (firstBoss) s.renown.unclearedBoss = s.wave;
+  let bounty = base;
+  if (fortune) {
+    const scaled =
+      goldValue(base) * BigInt(fortune) + BigInt(s.shop.bountyCarry);
+    const extra = scaled / 100n;
+    s.shop.bountyCarry = Number(scaled % 100n);
+    s.battleBountyExtra = (goldValue(s.battleBountyExtra) + extra).toString();
+    bounty = goldAmount(goldValue(base) + extra);
+  }
+  gain(s, "bounty", bounty, "討伐");
+  if (firstBoss) s.notice += "　討伐の証 ＋1";
+  return bounty;
+}
+
+function tapEnemy(s: State, id: number, now: number, show?: BattleListener) {
+  if (
+    s.result !== "fight" ||
+    !Number.isSafeInteger(now) ||
+    now < s.tapReadyAt ||
+    now > Number.MAX_SAFE_INTEGER - tapRules.cooldownMs
+  )
+    return "タップ攻撃準備中";
+  const index = s.enemies.findIndex((e) => e.id === id && e.hp > 0);
+  if (index < 0) return "敵が見つかりません";
+  const enemy = s.enemies[index];
+  s.tapReadyAt = now + tapRules.cooldownMs;
+  s.tappedBattle = true;
+  const amount = hit(enemy, tapDamage(s));
+  const def = battleDefinition(s);
+  let gold: Gold | undefined;
+  if (!enemy.hp) {
+    s.enemies.splice(index, 1);
+    gold = rewardKill(
+      s,
+      enemy,
+      undefined,
+      def.bounty,
+      boost(s.shop, "fortune", now) + passivePercent(s, "bounty"),
+    );
+  }
+  show?.({
+    kind: "damage",
+    from: battlePoint(enemy),
+    to: battlePoint(enemy),
+    amount,
+    defeated: !enemy.hp,
+    gold,
+  });
+  settleBattle(s, def, show);
+  return "";
+}
+
+function settleBattle(
+  s: State,
+  def: ReturnType<typeof battleDefinition>,
+  show?: BattleListener,
+) {
   if (!s.gateHP) {
     s.enemies = [];
     delete s.legacyBattle;
     if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "lost";
+    s.lastDefeatedWave = s.wave;
+    if (s.sortieMode === "single") s.sortieStopped = true;
+    recordWaveResult(s, false);
     s.preparing = true;
     s.restart = recoveryWave(s) ? waveDelay : 0;
   } else if (!s.enemies.length) {
@@ -757,18 +1120,28 @@ export function tick(
     if (s.tutorial !== "skip" && s.workers.length) s.tutorial = "done";
     else if (s.tutorial === "follow") s.tutorial = "manual";
     s.result = "won";
+    recordWaveResult(s, true);
     s.lastCleared = s.wave;
     const first = s.wave > s.best;
     if (first) {
       s.best = s.wave;
+      if (s.renown.unclearedBoss <= s.best) s.renown.unclearedBoss = 0;
       gain(s, "bonus", def.bonus, "初攻略");
+    }
+    const clearedWave = s.wave;
+    if (s.sortieMode === "single") {
+      s.wave = Math.min(maxWave, clearedWave + 1, s.best + 1);
+      s.sortieStopped = true;
     }
     s.restart = nextBattle(s) ? waveDelay : 0;
     show?.({
       kind: "victory",
-      wave: s.wave,
+      wave: clearedWave,
       defeated: def.count,
-      bounty: goldAmount(BigInt(def.count) * goldValue(def.bounty)),
+      bounty: goldAmount(
+        BigInt(def.count) * goldValue(def.bounty) +
+          goldValue(s.battleBountyExtra),
+      ),
       first,
       bonus: first ? def.bonus : 0,
     });

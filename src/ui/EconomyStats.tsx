@@ -3,8 +3,12 @@ import { displayGold, goldValue } from "../core/gold";
 import { useEffect, useState } from "react";
 import { labRules } from "../content/life";
 import { buildings, economy, fighters, type Species } from "../content/rules";
-import { collectionFull } from "../core/drops";
-import { cartCapacity, point, stockLimit } from "../core/estate";
+import {
+  activeCarts,
+  cartCapacity,
+  point,
+  transitMaterials,
+} from "../core/estate";
 import type { State } from "../core/game";
 import {
   expenseKinds,
@@ -18,6 +22,9 @@ const incomeNames = {
   bounty: "討伐報酬",
   bonus: "初攻略報酬",
   sale: "素材売却",
+  refund: "生産費の還元",
+  mining: "採掘",
+  mission: "ミッション報酬",
 };
 const expenseNames = {
   seed: "種・稚体",
@@ -65,16 +72,10 @@ function Balance({ income, expense }: { income: string; expense: string }) {
 }
 
 function Operations({ s }: { s: State }) {
-  const carts = s.cart;
-  const cartState = !s.collector
-    ? "未雇用"
-    : collectionFull(s)
-      ? "倉庫満杯・回収停止"
-      : carts.load
-        ? "運搬中"
-        : carts.field || carts.progress || carts.tile !== economy.exit
-          ? "移動中"
-          : "待機中";
+  const carts = activeCarts(s);
+  const moving = carts.filter(
+    (c) => c.load || c.field || c.progress || c.tile !== economy.exit,
+  ).length;
   return (
     <section className="economy-card" aria-label="稼働状況">
       <h4>稼働状況</h4>
@@ -87,10 +88,10 @@ function Operations({ s }: { s: State }) {
           title="出撃中"
           value={`${s.units.filter((u) => u.ranch === undefined).length} 体`}
         />
-        <Row title="倉庫" value={`${s.stock}/${stockLimit(s)} 個`} />
+        <Row title="倉庫" value={`${s.stock} 個（敵素材・上限なし）`} />
         <Row
           title="回収係"
-          value={`${cartState} ・ 積載 ${carts.load}/${cartCapacity(s)}`}
+          value={`${carts.length}人（稼働 ${moving}）・ 積載 ${transitMaterials(s)}/${cartCapacity(s) * carts.length}`}
         />
         {!s.workers.length && <Row title="農作業・施設の係" value="未雇用" />}
         {s.workers.map((w) => (
@@ -155,7 +156,10 @@ export function EconomyStats({ s }: { s: State }) {
     (count, n) => count + n,
     0,
   );
-  const killTotal = Object.values(kills).reduce((count, n) => count + n, 0);
+  const killTotal = Object.values(kills).reduce(
+    (count, n) => count + n,
+    s.stats.tapKills,
+  );
   return (
     <section aria-label="経営統計" className="records">
       <div className="records-heading">

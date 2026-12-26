@@ -1,10 +1,16 @@
-import { enemyHP } from "../content/enemies";
+import {
+  buildingHelp,
+  collectorHelp,
+  jobHelp,
+  materialHelp,
+} from "../content/help";
+import { enemyArea, enemyHP } from "../content/enemies";
 import { visibleAllies } from "./visibleAllies";
 import { maxAllyHP } from "../core/frontier";
 import { FarmMotion } from "./farmMotion";
 import { landscapeAge, landscapeTheme } from "./landscape";
 import { BattleEffects } from "./battleEffects";
-import type { BattleEvent } from "../core/battleEvents";
+import type { BattleEvent, BattleListener } from "../core/battleEvents";
 import { economy, type Building, type Species } from "../content/rules";
 import { guidance } from "../core/tutorial";
 import { methods, type Method } from "../content/rules";
@@ -17,9 +23,13 @@ import {
   type Tool,
   type Unit,
 } from "../core/game";
-import { cartDuration, point as coordinates } from "../core/estate";
-import { duration, plotTask } from "../core/workers";
-import { special } from "../content/rules";
+import {
+  activeCarts,
+  cartDuration,
+  type Cart,
+  point as coordinates,
+} from "../core/estate";
+import { duration, facilityJob, plotTask } from "../core/workers";
 import { artwork, buildingTexture, pixel } from "./art";
 
 type ConstructionView = {
@@ -28,6 +38,14 @@ type ConstructionView = {
   preview?: { kind: Building; valid: boolean };
   select: (tile: number) => void;
 };
+
+function cartPoint(s: State, cart: Cart) {
+  if (cart.field) return cart.field;
+  const [x, y] = coordinates(cart.tile);
+  const [nextX, nextY] = coordinates(cart.next);
+  const t = cart.progress / cartDuration(cart.next, s);
+  return { x: x + (nextX - x) * t, y: y + (nextY - y) * t };
+}
 
 export type FarmFeedback = {
   tile: number;
@@ -76,6 +94,7 @@ export class MapScene extends Phaser.Scene {
   private shadows!: Phaser.GameObjects.Graphics;
   private groundDrops!: Phaser.GameObjects.Graphics;
   private bars!: Phaser.GameObjects.Graphics;
+  private lastCarts = new Map<Cart, { x: number; y: number }>();
   private last = new Map<number, [number, number]>();
   private applyBeds: ((indices: number[]) => void) | null = null;
   private selection: {
@@ -119,9 +138,12 @@ export class MapScene extends Phaser.Scene {
         : [];
     });
   }
+  mode: "work" | "collect" | null = null;
+  inspect: (tile: number) => void = () => {};
+
   constructor(
     private state: State,
-    private tend: (indices: number[], harvested?: number) => FarmFeedback[],
+    private tend: (tiles: number[], harvested?: number) => FarmFeedback[],
     private collect: (ids: number[]) => void,
     private refresh: () => void,
     private cancelFollow: () => void,
@@ -130,6 +152,8 @@ export class MapScene extends Phaser.Scene {
       event: BattleEvent,
       origin?: { x: number; y: number },
     ) => void,
+    private wallTime: () => number,
+    private tapEnemy: (id: number, now: number, show: BattleListener) => void,
   ) {
     super("map");
   }
@@ -204,6 +228,7 @@ export class MapScene extends Phaser.Scene {
   focusMap(battle: boolean, manual = true) {
     this.stroke = null;
     if (manual) this.cancelFollow();
+    if (this.scale.getParentBounds()) this.scale.refresh();
     const c = this.cameras.main;
     const full = Math.min(c.width / 512, c.height / 256);
     c.setZoom(
@@ -228,9 +253,16 @@ export class MapScene extends Phaser.Scene {
       ),
     );
   }
-  private plotIndex(p: Phaser.Math.Vector2) {
+  private workTile(p: Phaser.Math.Vector2, actionable = false) {
     const tile = this.farmTile(p.x, p.y);
-    return this.state.plots.findIndex((plot) => plot.tile === tile);
+    return this.state.plots.some((plot) => plot.tile === tile) ||
+      this.state.sites.some(
+        (site) =>
+          site.tile === tile &&
+          (!actionable || site.batch || site.factory || site.mine),
+      )
+      ? tile
+      : null;
   }
 
   private nearestDrop(p: Phaser.Math.Vector2) {
@@ -273,10 +305,15 @@ export class MapScene extends Phaser.Scene {
         });
     };
     if (stroke.kind === "farm") {
-      for (const [index, plot] of this.state.plots.entries()) {
-        if (stroke.visited.has(index)) continue;
-        const [col, row] = coordinates(plot.tile);
-        check(index, new Phaser.Geom.Rectangle(col * 32, row * 32, 32, 32));
+      for (const tile of new Set([
+        ...this.state.plots.map((plot) => plot.tile),
+        ...this.state.sites
+          .filter((site) => site.batch || site.factory || site.mine)
+          .map((site) => site.tile),
+      ])) {
+        if (stroke.visited.has(tile)) continue;
+        const [col, row] = coordinates(tile);
+        check(tile, new Phaser.Geom.Rectangle(col * 32, row * 32, 32, 32));
       }
     } else {
       for (const item of this.state.drops)
@@ -305,6 +342,60 @@ export class MapScene extends Phaser.Scene {
     }
   }
 
+  tooltipAt(x: number, y: number) {
+    if (!this.game?.canvas || !this.cameras?.main || this.pointers.size > 1)
+      return;
+    const box = this.game.canvas.getBoundingClientRect();
+    const world = this.cameras.main.getWorldPoint(x - box.left, y - box.top);
+    const contains = (key: string) =>
+      this.sprites.get(key)?.getBounds().contains(world.x, world.y);
+    for (const ally of visibleAllies(this.state.units)) {
+      if (!contains(String(ally.id))) continue;
+      const stats = fighters[ally.crop];
+      return `${stats.name} · ${stats.role} · HP ${Math.ceil(ally.hp)}/${maxAllyHP(this.state, ally.crop)}`;
+    }
+    for (const w of this.state.workers)
+      if (contains("worker" + w.id)) return jobHelp[w.job];
+    if (
+      activeCarts(this.state).some((_, index) => contains("collector" + index))
+    )
+      return collectorHelp;
+    if (this.nearestDrop(world) !== undefined) return materialHelp.stock;
+    const tile = this.farmTile(world.x, world.y);
+    const site = this.state.sites.find((entry) => entry.tile === tile);
+    if (site) return buildingHelp[site.kind];
+    if (this.construction && tile >= 0)
+      return "配置先。タップしてプレビューし、確定ボタンか同じマスの再タップで配置します。";
+    return undefined;
+  }
+
+  private tapAt(world: Phaser.Math.Vector2) {
+    if (!this.playing() || this.state.result !== "fight") return false;
+    let target: number | undefined;
+    let nearest = Infinity;
+    for (const e of this.state.enemies) {
+      const sprite = this.sprites.get(String(e.id));
+      if (!sprite?.getBounds().contains(world.x, world.y)) continue;
+      const distance = Phaser.Math.Distance.Between(
+        world.x,
+        world.y,
+        sprite.x,
+        sprite.y,
+      );
+      if (distance < nearest) {
+        target = e.id;
+        nearest = distance;
+      }
+    }
+    if (target === undefined) return false;
+    const now = this.wallTime();
+    if (now >= this.state.tapReadyAt)
+      this.tapEnemy(target, now, (event) =>
+        this.drawImpact(event, this.time.now),
+      );
+    return true;
+  }
+
   private inputHandlers() {
     const canvas = this.game.canvas,
       c = this.cameras.main;
@@ -327,9 +418,9 @@ export class MapScene extends Phaser.Scene {
       const world = c.getWorldPoint(start.x, start.y);
       if (this.applyBeds) this.selection = { start: world, end: world };
       else if (!this.construction) {
-        const drop = this.nearestDrop(world);
-        const first = drop ?? this.plotIndex(world);
-        if (first >= 0)
+        const drop = this.mode === "work" ? undefined : this.nearestDrop(world);
+        const first = drop ?? (this.mode ? this.workTile(world, true) : null);
+        if (first !== null)
           this.stroke = {
             kind: drop === undefined ? "farm" : "collect",
             first,
@@ -403,7 +494,11 @@ export class MapScene extends Phaser.Scene {
             c.getWorldPoint(end.x, end.y),
           );
         else if (stroke.kind === "farm") this.workPlots([stroke.first]);
-        else this.collect([stroke.first]);
+        else if (
+          this.mode === "collect" ||
+          !this.tapAt(c.getWorldPoint(end.x, end.y))
+        )
+          this.collect([stroke.first]);
         fingers.delete(e.pointerId);
         return;
       }
@@ -423,6 +518,11 @@ export class MapScene extends Phaser.Scene {
       if (this.construction) {
         const p = c.getWorldPoint(start.x, start.y);
         this.construction.select(this.farmTile(p.x, p.y));
+      } else {
+        const world = c.getWorldPoint(end.x, end.y);
+        const tile = this.workTile(world);
+        if (!this.mode && tile !== null && this.playing()) this.inspect(tile);
+        else if (this.mode !== "collect") this.tapAt(world);
       }
     };
     canvas.onwheel = (e) => {
@@ -433,6 +533,38 @@ export class MapScene extends Phaser.Scene {
       this.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
     };
   }
+  private drawImpact(event: BattleEvent, time: number) {
+    if (event.kind === "victory") {
+      this.battleFeedback(event);
+      return;
+    }
+    const to = this.effects.add(
+      event,
+      time,
+      (point) => {
+        // Units are spread into lanes by the renderer.
+        const sprite = this.sprites.get(String(point.id));
+        return {
+          x: sprite?.x ?? pixel(point.x),
+          y: sprite?.y ?? pixel(point.y),
+          texture: sprite?.texture.key,
+          scale: sprite?.scaleX,
+        };
+      },
+      !!event.gold && bossWave(this.state.wave),
+    );
+    let origin: { x: number; y: number } | undefined;
+    const view = this.cameras.main.worldView;
+    const visible = view.contains(to.x, to.y);
+    if (event.gold && visible) {
+      const canvas = this.game.canvas.getBoundingClientRect();
+      origin = {
+        x: canvas.x + ((to.x - view.x) / view.width) * canvas.width,
+        y: canvas.y + ((to.y - view.y) / view.height) * canvas.height,
+      };
+    }
+    if (event.gold || visible) this.battleFeedback(event, origin);
+  }
   update(time: number, delta: number) {
     const s = this.state;
     if (!this.playing()) {
@@ -442,40 +574,18 @@ export class MapScene extends Phaser.Scene {
     this.timer += Math.min(250, delta);
     while (this.timer >= stepMs) {
       this.last.clear();
+      this.lastCarts.clear();
+      for (const cart of activeCarts(s))
+        this.lastCarts.set(cart, cartPoint(s, cart));
       for (const u of [...s.units, ...s.enemies])
         this.last.set(u.id, [u.x, u.y]);
-      tick(s, false, (event) => {
-        if (event.kind === "victory") {
-          this.battleFeedback(event);
-          return;
-        }
-        const to = this.effects.add(
-          event,
-          time,
-          (point) => {
-            // Units are spread into lanes by the renderer.
-            const sprite = this.sprites.get(String(point.id));
-            return {
-              x: sprite?.x ?? pixel(point.x),
-              y: sprite?.y ?? pixel(point.y),
-              texture: sprite?.texture.key,
-              scale: sprite?.scaleX,
-            };
-          },
-          !!event.gold && bossWave(s.wave),
-        );
-        let origin: { x: number; y: number } | undefined;
-        const view = this.cameras.main.worldView;
-        const visible = view.contains(to.x, to.y);
-        if (event.gold && visible) {
-          const canvas = this.game.canvas.getBoundingClientRect();
-          origin = {
-            x: canvas.x + ((to.x - view.x) / view.width) * canvas.width,
-            y: canvas.y + ((to.y - view.y) / view.height) * canvas.height,
-          };
-        }
-        if (event.gold || visible) this.battleFeedback(event, origin);
-      });
+      tick(
+        s,
+        false,
+        (event) => this.drawImpact(event, time),
+        undefined,
+        this.wallTime(),
+      );
       this.timer -= stepMs;
       this.refresh();
     }
@@ -593,7 +703,7 @@ export class MapScene extends Phaser.Scene {
         y = pixel(plots[i][1]);
       if (
         this.stroke?.kind === "farm" &&
-        this.stroke.visited.has(i) &&
+        this.stroke.visited.has(p.tile) &&
         this.farmFeedback.has(p.tile)
       ) {
         g.lineStyle(3, 0x254741).strokeRect(x - 14, y - 14, 28, 28);
@@ -640,7 +750,26 @@ export class MapScene extends Phaser.Scene {
           .setDepth(4);
       }
     });
+    const mineView = this.cameras.main.worldView;
     for (const b of s.sites) {
+      const cycle = b.mine?.cycle;
+      if (cycle) {
+        const [x, y] = coordinates(b.tile).map(pixel);
+        bar(x, y - 12, 1 - cycle.left / cycle.duration, 0xffcf69);
+        if (mineView.contains(x, y)) {
+          const raised = !reducedMotion && Math.floor(time / 210) % 2 === 0;
+          const tip = y + (raised ? -4 : 3);
+          g.lineStyle(2, 0x74482e).lineBetween(x - 4, y + 6, x + 3, tip);
+          g.lineStyle(2, 0xffdc87).lineBetween(x - 1, tip - 3, x + 6, tip + 2);
+          if (!raised && !reducedMotion)
+            g.fillStyle(0xffe4a4).fillRect(x + 7, y + 4, 2, 2);
+        }
+      }
+      if (b.factory?.cycle) {
+        const c = b.factory.cycle;
+        const [x, y] = coordinates(b.tile).map(pixel);
+        bar(x, y - 12, 1 - c.left / c.duration, c.left ? 0x8affd8 : 0xffcf69);
+      }
       const p = b.batch;
       if (!p) continue;
       const [x, y] = coordinates(b.tile).map(pixel);
@@ -669,11 +798,12 @@ export class MapScene extends Phaser.Scene {
         Math.floor(w.tile / 8) +
           (Math.floor(w.next / 8) - Math.floor(w.tile / 8)) * t,
       );
+      const working = !!w.work;
       const bob = reducedMotion
         ? 0
-        : Math.sin(time / (w.work ? 72 : w.progress ? 88 : 310) + w.id);
+        : Math.sin(time / (working ? 72 : w.progress ? 88 : 310) + w.id);
       const task =
-        w.target !== null && !special(w.job)
+        w.target !== null && !facilityJob(w.job)
           ? plotTask(s, w.job, w.target)
           : undefined;
       const dx = w.job === "water" ? -4 : w.job === "plant" ? 4 : 0;
@@ -682,11 +812,16 @@ export class MapScene extends Phaser.Scene {
         "worker" + w.id,
         w.job === "farmer" ? "harvest" : w.job,
         x + dx,
-        y + bob * (w.work ? 4 : w.progress ? 2 : 1),
+        y + bob * (working ? 4 : w.progress ? 2 : 1),
       );
-      if (w.target !== null) {
-        const [tx, ty] =
-          plots[w.target] ?? coordinates(s.sites[w.target - plots.length].tile);
+      const targetTile =
+        w.target === null
+          ? undefined
+          : w.target < plots.length
+            ? s.plots[w.target].tile
+            : s.sites[w.target - plots.length].tile;
+      if (targetTile !== undefined) {
+        const [tx, ty] = coordinates(targetTile);
         const color = {
           ranch: 0xffafaf,
           pond: 0x54dddd,
@@ -695,9 +830,13 @@ export class MapScene extends Phaser.Scene {
           water: 0x5ee6ff,
           harvest: 0xff8966,
           farmer: 0xffdb84,
+          altar: 0xc3a0e4,
+          workshop: 0xbf7245,
+          culture: 0x68c5ac,
+          processor: 0x829cb4,
         }[task ?? w.job];
         g.lineStyle(2, color).strokeRect(tx * 32 + 2, ty * 32 + 2, 28, 28);
-        if (w.work) {
+        if (working) {
           const targetX = pixel(tx),
             targetY = pixel(ty);
           const direction = targetX < x ? -1 : 1;
@@ -723,28 +862,60 @@ export class MapScene extends Phaser.Scene {
         }
       }
     }
-    const cart = s.cart;
-    const t = cart.progress / cartDuration(cart.next, s);
-    const cx = pixel(
-        cart.field?.x ??
-          (cart.tile % 8) + ((cart.next % 8) - (cart.tile % 8)) * t,
-      ),
-      cy = pixel(
-        cart.field?.y ??
-          Math.floor(cart.tile / 8) +
-            (Math.floor(cart.next / 8) - Math.floor(cart.tile / 8)) * t,
+    for (const [index, cart] of activeCarts(s).entries()) {
+      const next = cartPoint(s, cart);
+      const last = this.lastCarts.get(cart) ?? next;
+      const moving = last.x !== next.x || last.y !== next.y;
+      const fraction = this.timer / stepMs;
+      const cx =
+        pixel(Phaser.Math.Linear(last.x, next.x, fraction)) + (index % 3) * 4;
+      const cy = pixel(Phaser.Math.Linear(last.y, next.y, fraction));
+      const bob = reducedMotion
+        ? 0
+        : Math.sin(time / (moving ? 88 : 310) + index);
+      const direction = next.x < last.x ? -1 : 1;
+      const cartX = cx - direction * 13;
+      shadow.fillEllipse(cx, cy + 11, 15, 4);
+      image("collector" + index, "collector", cx, cy + bob * (moving ? 2 : 1));
+      g.lineStyle(2, 0x664635).lineBetween(
+        cx - direction * 5,
+        cy + 5,
+        cartX,
+        cy + 5,
       );
-    g.fillStyle(0x553546)
-      .fillRect(cx - 9, cy - 3, 18, 9)
-      .fillRect(cx - 7, cy + 6, 4, 3)
-      .fillRect(cx + 3, cy + 6, 4, 3);
-    if (s.collector) {
-      g.fillStyle(0xffcd92).fillRect(cx - 5, cy - 11, 6, 5);
-      g.fillStyle(0x668c57).fillRect(cx - 6, cy - 14, 8, 4);
+      g.fillStyle(0x553546)
+        .fillRect(cartX - 7, cy + 1, 14, 7)
+        .fillRect(cartX - 6, cy + 8, 3, 3)
+        .fillRect(cartX + 3, cy + 8, 3, 3);
+      if (cart.load) g.fillStyle(0xffce4d).fillRect(cartX - 5, cy - 2, 10, 6);
     }
-    if (cart.load) g.fillStyle(0xffce4d).fillRect(cx - 6, cy - 9, 12, 9);
     bar(pixel(gate.x), pixel(2), s.gateHP / gate.hp, 0xffda6a);
     const def = battleDefinition(s);
+    for (const enemy of s.enemies) {
+      const spot = enemy.windup;
+      const area = spot && enemyArea(enemy.enemy ?? "sprig", s.wave);
+      if (!spot || !area) continue;
+      const progress =
+        1 -
+        Math.max(0, spot.until - s.clock - this.timer / stepMs) / area.windup;
+      const radius = area.radius * 32;
+      g.fillStyle(0xe94f37, 0.17).fillCircle(
+        pixel(spot.x),
+        pixel(spot.y),
+        radius,
+      );
+      g.fillStyle(0xff845e, 0.25).fillCircle(
+        pixel(spot.x),
+        pixel(spot.y),
+        radius * progress,
+      );
+      g.lineStyle(2, 0xff9b71, 0.95).strokeCircle(
+        pixel(spot.x),
+        pixel(spot.y),
+        radius,
+      );
+    }
+    const healthCells = new Set<string>();
     const draw = (u: Unit, ally: boolean) => {
       const kind = u.enemy ?? (bossWave(s.wave) ? "warden" : "sprig");
       const boss = !ally && kind === "warden";
@@ -752,16 +923,10 @@ export class MapScene extends Phaser.Scene {
       const before = this.last.get(u.id) ?? [u.x, u.y];
       const lerp = (from: number, to: number) =>
         pixel(from + ((to - from) * this.timer) / stepMs);
-      const progress = Math.min(1, Math.max(0, (u.x - gate.x) / 2));
-      const x = Math.round(
-        lerp(before[0], u.x) -
-          (ally ? Math.floor(lane / 5) * 17 * progress : 0),
-      );
+      const x = Math.round(lerp(before[0], u.x));
       const y = Math.round(
         lerp(before[1], u.y) +
-          (ally
-            ? Math.min(1, Math.max(0, (u.x - 7) / 0.85))
-            : Math.max(0, 1 - (u.x - gate.x) / 7)) *
+          (ally ? 0 : Math.max(0, 1 - (u.x - gate.x) / 7)) *
             [0, -25, 25, -50, 50][lane % 5] +
           (reducedMotion ? 0 : Math.sin(time / 116 + lane) * 2),
       );
@@ -797,13 +962,16 @@ export class MapScene extends Phaser.Scene {
           .lineBetween(x + shift + 1, y - 9, x + shift + 6, y - 5);
       }
       const maxHP = ally ? maxAllyHP(s, u.crop) : enemyHP(def, s.wave, kind);
-      if (u.hp < maxHP || boss)
+      const cell = `${Math.round((x + shift) / 15)}:${Math.round((y - hop) / 7)}`;
+      if (boss || (u.hp < maxHP && !healthCells.has(cell))) {
+        healthCells.add(cell);
         bar(
           x + shift,
           y - hop - (boss ? 23 : 19),
           u.hp / maxHP,
           ally ? 0x97ec65 : 0xff7669,
         );
+      }
     };
     for (const ally of visibleAllies(s.units)) draw(ally, true);
     s.enemies.forEach((u) => draw(u, false));

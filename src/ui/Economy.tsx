@@ -1,3 +1,8 @@
+import { Factories } from "./Factories";
+import type { FactoryKind } from "../content/factories";
+import { MaterialSales } from "./Logistics";
+import { freeIngredient } from "../core/allocation";
+import { Mines } from "./Mines";
 import { SkillTree } from "./SkillTree";
 import { hasSkill } from "../core/skills";
 import { frontier, frontierBlock, frontierCost } from "../core/frontier";
@@ -6,13 +11,18 @@ import { lifetimeBonus } from "../core/allies";
 import { Bestiary } from "./Bestiary";
 import { EconomyStats } from "./EconomyStats";
 import { labRules, processing } from "../content/life";
-import { collectionFull, groundMaterials } from "../core/drops";
+import { groundMaterials } from "../core/drops";
 import { Requirements, type Travel } from "./Requirements";
 import { missingAmount } from "../core/requirements";
 import { Village } from "./Village";
 import { useState } from "react";
 import type { State, command } from "../core/game";
-import { cartCapacity, stockLimit, upgradeCost } from "../core/estate";
+import {
+  cartCapacity,
+  collectorCount,
+  transitMaterials,
+  upgradeCost,
+} from "../core/estate";
 import {
   crops,
   economy,
@@ -30,38 +40,55 @@ export function Economy({
   go,
   place,
   portrait,
+  renown,
+  staff,
+  onlyTile,
   initialTab = "在庫",
 }: {
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
   go: Travel;
-  place: (method: Method) => void;
+  place: (method: Method | "mine" | FactoryKind) => void;
   portrait: (kind: Species) => string | undefined;
   initialTab?: string;
+  onlyTile?: number;
+  renown: () => void;
+  staff: () => void;
 }) {
   const [tab, choose] = useState(initialTab);
   const [showLab, setShowLab] = useState(false);
   const material = groundMaterials(s);
+  const sale = freeIngredient(s, "stock");
   return (
     <>
-      <h2 title={s.money + " G"}>経営　{displayGold(s.money)} G</h2>
-      <div className="economy-navigation" role="group" aria-label="経営の操作">
-        {["在庫", "スキルツリー", "研究", "里", "図鑑", "統計"].map((name) => (
-          <button
-            key={name}
-            aria-pressed={tab === name}
-            onClick={() => {
-              choose(name);
-              setShowLab(false);
-            }}
+      {onlyTile === undefined &&
+        initialTab !== "図鑑" &&
+        initialTab !== "スキルツリー" && (
+          <div
+            className="economy-navigation"
+            role="group"
+            aria-label="経営の操作"
           >
-            {name}
-            {name === "図鑑" && s.stats.unreadDiscoveries.length > 0 && (
-              <span className="catalog-dot" aria-hidden="true" />
+            {["在庫", "研究", "里", "統計", "採掘所", "生産施設"].map(
+              (name) => (
+                <button
+                  key={name}
+                  aria-pressed={tab === name}
+                  onClick={() => {
+                    choose(name);
+                    setShowLab(false);
+                  }}
+                >
+                  {name}
+                  {name === "図鑑" && s.stats.unreadDiscoveries.length > 0 && (
+                    <span className="catalog-dot" aria-hidden="true" />
+                  )}
+                </button>
+              ),
             )}
-          </button>
-        ))}
-      </div>
+            <button onClick={renown}>永続強化</button>
+          </div>
+        )}
       {tab === "スキルツリー" && (
         <SkillTree s={s} unlock={(id) => send({ type: "unlockSkill", id })} />
       )}
@@ -72,12 +99,29 @@ export function Economy({
           read={(species) => send({ type: "readDiscovery", species })}
         />
       )}
+      {tab === "生産施設" && (
+        <Factories
+          onlyTile={onlyTile}
+          s={s}
+          send={send}
+          place={place}
+          staff={staff}
+        />
+      )}
+      {tab === "採掘所" && (
+        <Mines onlyTile={onlyTile} s={s} build={() => place("mine")} />
+      )}
       {tab === "統計" && <EconomyStats s={s} />}
       {tab === "里" && (
         <Village
+          onlyTile={onlyTile}
           s={s}
           send={send}
-          go={go}
+          go={(route) => {
+            if (route === "processing" && onlyTile === undefined)
+              choose("生産施設");
+            else go(route);
+          }}
           place={place}
           showLab={showLab}
           showSkills={() => choose("スキルツリー")}
@@ -88,30 +132,25 @@ export function Economy({
           <div className="economy-card">
             <h3>敵素材</h3>
             <p>
-              倉庫 {s.stock}/{stockLimit(s)}　運搬中 {s.cart.load}/
-              {cartCapacity(s)}　未回収 {material}/{fieldCapacity(s.wave)}
+              倉庫 {s.stock}（上限なし）　運搬中 {transitMaterials(s)}/
+              {cartCapacity(s) * collectorCount(s)}　未回収 {material}/
+              {fieldCapacity(s.wave)}
             </p>
             {s.discardedMaterials > 0 && (
-              <p>満杯・期限切れで失った素材 {s.discardedMaterials}個</p>
+              <p>戦場の上限・期限切れで失った素材 {s.discardedMaterials}個</p>
             )}
-            {collectionFull(s) && (
-              <p className="economy-warning">
-                倉庫満杯。売却・加工・倉庫増設で回収を再開できます。
-              </p>
-            )}
-            {s.lab.auto && (
-              <p>自動売却中。倉庫の素材を{labRules.keep}個残します。</p>
+            {s.refundOverflow > 0 && (
+              <p>保管上限で失った還元素材 {s.refundOverflow}個</p>
             )}
             <div className="economy-navigation">
               <button onClick={() => go("battle")}>戦場へ</button>
-              <button
-                disabled={!s.stock}
-                onClick={() => send({ type: "sell" })}
-              >
-                倉庫素材を売却 ＋{s.stock * economy.sale} G
+              <button disabled={!sale} onClick={() => send({ type: "sell" })}>
+                倉庫素材を売却 ＋
+                {displayGold(BigInt(sale) * BigInt(economy.sale))} G
               </button>
             </div>
           </div>
+          <MaterialSales s={s} send={send} />
           <div className="economy-card">
             <h3>魂</h3>
             <p>戦闘で仲間が倒れると自動で記録されます。</p>

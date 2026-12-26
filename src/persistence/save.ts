@@ -1,7 +1,24 @@
-import { enemies, type EnemyKind } from "../content/enemies";
+import { mineRules } from "../content/mine";
+import { createMine } from "../core/mine";
+import {
+  factories,
+  factoryKinds,
+  factoryRecipeIds,
+  factoryRecipes,
+  isFactory,
+} from "../content/factories";
+import { logistics, priorities } from "../core/allocation";
+import { materials, receiveMaterial } from "../core/materials";
+import { passiveIds, passiveRules, tapRules } from "../content/renown";
+import { proofBalance, renown } from "../core/renown";
+import { bossWave } from "../content/rules";
+import { potionIds } from "../content/potions";
+import { shop } from "../core/potions";
+import { enemies, enemyArea, type EnemyKind } from "../content/enemies";
 import { skillIds } from "../content/skills";
-import { plotTask } from "../core/workers";
+import { facilityJob, plotTask } from "../core/workers";
 import { frontier, maxAllyHP, previousAllyHP } from "../core/frontier";
+import { refundableResources, refundScale } from "../core/productionCost";
 import { lifetimeBonus, lifetimeTicks } from "../core/allies";
 import { goldValue, previousGoldTotal } from "../core/gold";
 import { farmJobs } from "../content/rules";
@@ -13,7 +30,7 @@ import {
 import {
   discover,
   expenseKinds,
-  incomeKinds,
+  funds,
   recentSeconds,
   secondAt,
   statistics,
@@ -56,12 +73,22 @@ const fieldPosition = {
   x: z.number().min(0).max(24),
   y: z.number().min(0).max(24),
 };
+const productionCost = z.partialRecord(
+  z.enum([...refundableResources, "slimeSoul"]),
+  int.max(12000),
+);
 const unit = z.object({
+  cost: productionCost.optional(),
+  deployed: z.literal(true).optional(),
+  waitHalf: z.literal(true).optional(),
   id: int.positive(),
   crop: species,
   home: int.optional(),
   expires: int.optional(),
   enemy: enemy.optional(),
+  windup: z
+    .object({ ...fieldPosition, until: int, gate: z.boolean() })
+    .optional(),
   ranch: int.optional(),
   hp: int.positive(),
   x: z.number().min(0).max(24),
@@ -78,13 +105,21 @@ const total = z.string().transform((raw, ctx) => {
 });
 const statsSchema = z.object({
   startedAt: int.nullable(),
-  income: z.record(z.enum(incomeKinds), total),
+  income: z.object({
+    bounty: total,
+    bonus: total,
+    sale: total,
+    refund: total.default("0"),
+    mining: total.default("0"),
+    mission: total.default("0"),
+  }),
   expense: z.record(z.enum(expenseKinds), total),
   discovered: z.array(species).max(species.options.length),
   unreadDiscoveries: z.array(species).max(species.options.length).default([]),
   automationReached: z.boolean().optional(),
   produced: z.partialRecord(species, int),
   kills: z.partialRecord(species, int),
+  tapKills: int.default(0),
   enemyKills: z.partialRecord(enemy, int).default({}),
   recent: z
     .array(
@@ -98,8 +133,32 @@ const statsSchema = z.object({
     )
     .max(recentSeconds),
 });
+const cart = z.object({
+  ...moving,
+  load: int.max(economy.cartLoad),
+  target: int.positive().optional(),
+  field: z.object(fieldPosition).nullable().default(null),
+});
 const state = z.object({
   stats: statsSchema.optional(),
+  logistics: z
+    .object({
+      minimum: z.partialRecord(z.enum(materials), int),
+      auto: z.partialRecord(
+        z.enum(["feed", "gear", "parts", "fluid"]),
+        z.boolean(),
+      ),
+      queue: z.record(
+        z.string().regex(/^(lab|site:[0-9]{1,3})$/),
+        z.object({
+          since: int,
+          partial: int.optional(),
+          progress: int.optional(),
+          retry: int.optional(),
+        }),
+      ),
+    })
+    .default(logistics),
   tutorial: z.enum(modes).default("skip"),
   money: z
     .string()
@@ -133,6 +192,8 @@ const state = z.object({
       scientist: z.boolean(),
       points: int.max(labRules.cap),
       progress: int.max(labRules.period - 1),
+      researchRemainder: int.max(4).default(0),
+      productCost: productionCost.optional(),
       auto: z.boolean(),
       parts: int.max(labRules.cap),
       fluid: int.max(labRules.cap),
@@ -158,17 +219,45 @@ const state = z.object({
   seed: int.max(4294967295).default(villageRules.seed),
   feed: int.max(villageRules.limit).default(0),
   gear: int.max(villageRules.limit).default(0),
-  cart: z.object({
-    ...moving,
-    load: int.max(economy.cartLoad),
-    field: z.object(fieldPosition).nullable().default(null),
-  }),
+  cart,
+  extraCarts: z.array(cart).max(192).default([]),
   sites: z.array(
     z.object({
       tile: int,
+      factory: z
+        .object({
+          recipe: z.enum(factoryRecipeIds),
+          paused: z.boolean(),
+          priority: z.enum(priorities),
+          requestUntil: int.optional(),
+          cycle: z
+            .object({
+              left: int,
+              duration: int.positive(),
+              cost: productionCost,
+            })
+            .optional(),
+        })
+        .optional(),
+      mine: z
+        .object({
+          earned: total,
+          cycle: z
+            .object({
+              left: int.positive(),
+              duration: int.positive(),
+              gold: int.positive(),
+              worker: int.positive().optional(),
+            })
+            .optional(),
+        })
+        .optional(),
       batch: z
         .object({
           parent: unit.optional(),
+          inputCost: productionCost.optional(),
+          readyCost: productionCost.optional(),
+          batchSize: int.min(1).max(4).optional(),
           seeking: z.boolean().optional(),
           nursery: z.boolean().optional(),
           remaining: int.max(180),
@@ -177,6 +266,9 @@ const state = z.object({
             .max(4),
           fry: int.max(4),
           paused: z.boolean(),
+          priority: z.enum(priorities).optional(),
+          requestUntil: int.optional(),
+          sendAll: z.boolean().optional(),
         })
         .optional(),
       kind: z.enum(Object.keys(buildings) as (keyof typeof buildings)[]),
@@ -192,6 +284,9 @@ const state = z.object({
       left: int,
       growth: int,
       emergency: z.boolean(),
+      seedCost: int
+        .max(Math.max(...Object.values(crops).map((crop) => crop.price)))
+        .optional(),
       targets: counts,
     }),
   ),
@@ -199,7 +294,14 @@ const state = z.object({
     z.object({
       ...moving,
       id: int.positive(),
-      job: z.enum([...Object.keys(jobs), ...specialists, "farmer"] as Job[]),
+      job: z.enum([
+        ...Object.keys(jobs),
+        ...specialists,
+        ...factoryKinds,
+        "farmer",
+        "miner",
+      ] as (Job | "miner")[]),
+      hireCost: z.union([int, z.string().regex(/^\d+$/)]).optional(),
       route: z.array(int),
       target: int.nullable(),
       work: int,
@@ -215,6 +317,7 @@ const state = z.object({
   enemies: z.array(unit),
   nextId: int.positive(),
   wave: int.min(1).max(maxWave),
+  lastDefeatedWave: int.max(maxWave).optional(),
   best: int.max(maxWave),
   gateHP: int.max(gate.hp),
   result: z.enum(["idle", "fight", "won", "lost"]),
@@ -236,8 +339,43 @@ const state = z.object({
     })
     .default(defaultRecovery),
   lastCleared: int.default(0),
+  automaticBattle: z.literal(true).optional(),
+  waveStreaks: z
+    .array(z.object({ wave: int.min(1).max(maxWave), wins: int.min(1).max(3) }))
+    .max(32)
+    .default([]),
+  refundRemainder: z
+    .partialRecord(z.enum(refundableResources), int.max(refundScale - 1))
+    .default({}),
+  refundOverflow: int.default(0),
+  shop: z
+    .object({
+      medals: int,
+      owned: z.partialRecord(z.enum(potionIds), int),
+      purchased: z.partialRecord(z.enum(potionIds), int),
+      used: z.partialRecord(z.enum(potionIds), int),
+      expires: z.partialRecord(z.enum(potionIds), int),
+      productionCarry: int.max(99),
+      researchCarry: int.max(99),
+      bountyCarry: int.max(99),
+    })
+    .default(shop),
+  battleBountyExtra: total.default("0"),
+  renown: z
+    .object({
+      levels: z.partialRecord(
+        z.enum(passiveIds),
+        int.min(1).max(passiveRules.cap),
+      ),
+      unclearedBoss: int.max(maxWave),
+      tapLevel: int.max(tapRules.maxLevel),
+    })
+    .default(renown),
+  tappedBattle: z.literal(true).optional(),
+  tapReadyAt: int.default(0),
+  missionClaims: z.record(z.string(), z.literal(true)).default({}),
 });
-export const saveVersion = 7;
+export const saveVersion = 15;
 export type Save = {
   version: typeof saveVersion;
   savedAt: number;
@@ -259,6 +397,14 @@ export function decode(raw: string): Save {
         z.literal(4),
         z.literal(5),
         z.literal(6),
+        z.literal(7),
+        z.literal(8),
+        z.literal(9),
+        z.literal(10),
+        z.literal(11),
+        z.literal(12),
+        z.literal(13),
+        z.literal(14),
         z.literal(saveVersion),
       ]),
       savedAt: int,
@@ -270,8 +416,28 @@ export function decode(raw: string): Save {
   const hasFullStaff =
     saved.workers.some((w) => w.job === "farmer") ||
     farmJobs.every((job) => saved.workers.some((worker) => worker.job === job));
+  const miners = saved.workers.filter((w) => w.job === "miner");
+  if (miners.length && (data.version === saveVersion || !saved.best))
+    throw Error("不整合な採掘係のセーブ");
+  const workers = saved.workers.flatMap(
+    ({ job, hireCost: _hireCost, ...worker }) =>
+      job === "miner" ? [] : [{ ...worker, job }],
+  );
   const s: State = {
     ...saved,
+    workers,
+    sites: saved.sites.map(({ mine: legacyMine, ...site }) => {
+      if (!legacyMine) return site;
+      const mine = createMine(site.level);
+      mine.earned = legacyMine.earned;
+      if (legacyMine.cycle) {
+        const { left, duration, gold } = legacyMine.cycle;
+        mine.cycle = { left, duration, gold };
+      }
+      return { ...site, mine };
+    }),
+    lastDefeatedWave:
+      saved.lastDefeatedWave ?? (saved.result === "lost" ? saved.wave : 0),
     sortieMode: sortieMode ?? (repeat ? "repeat" : "advance"),
     longevity: longevity ?? army ?? 0,
     units: [...saved.units, ...queue],
@@ -287,7 +453,7 @@ export function decode(raw: string): Save {
     ...s.units,
     ...s.held,
   ];
-  const ids = [...allies, ...s.workers, ...s.enemies].map((u) => u.id);
+  const ids = [...allies, ...saved.workers, ...s.enemies].map((u) => u.id);
   const tiles = s.sites.map((b) => b.tile);
   const plots = s.plots.map((p) => p.tile);
   const targets = s.workers.flatMap((w) =>
@@ -308,9 +474,20 @@ export function decode(raw: string): Save {
         item.second > secondAt(s.clock) ||
         (i > 0 && item.second <= items[i - 1].second),
     ) ||
+    proofBalance(s) < 0 ||
+    (s.renown.unclearedBoss !== 0 &&
+      (s.renown.unclearedBoss !== s.best + 1 ||
+        !bossWave(s.renown.unclearedBoss))) ||
+    s.enemies.some(
+      (e) =>
+        e.windup &&
+        (e.windup.until <= s.clock ||
+          e.windup.until >
+            s.clock + (enemyArea(e.enemy ?? "sprig", s.wave)?.windup ?? 0)),
+    ) ||
     (!s.advanced && s.lab.scientist) ||
     (!s.lab.scientist && (s.lab.era || s.lab.points || s.lab.progress)) ||
-    (s.lab.era < 2 && (s.lab.auto || s.lab.parts)) ||
+    (s.lab.era < 2 && s.lab.parts) ||
     (s.lab.era < 3 && s.lab.fluid) ||
     (s.lab.product
       ? s.lab.era < recipes[s.lab.product].era ||
@@ -319,6 +496,18 @@ export function decode(raw: string): Save {
     (!s.advanced && s.studies.length > 0) ||
     new Set(s.skills).size !== s.skills.length ||
     s.sites.some((b) => {
+      if (isFactory(b.kind) !== !!b.factory) return true;
+      if (
+        b.factory &&
+        (!s.advanced ||
+          factoryRecipes[b.factory.recipe].kind !== b.kind ||
+          factoryRecipes[b.factory.recipe].era > s.lab.era ||
+          (b.factory.cycle && b.factory.cycle.left > b.factory.cycle.duration))
+      )
+        return true;
+      if ((b.kind === "mine") !== Boolean(b.mine)) return true;
+      if (b.mine && (!s.best || b.mine.cycle.left > b.mine.cycle.duration))
+        return true;
       if (!special(b.kind)) return !!b.batch;
       const p = b.batch;
       if (!s.studies.includes(b.kind) || !p || (p.remaining && p.ready.length))
@@ -352,8 +541,15 @@ export function decode(raw: string): Save {
         item.expires <= s.clock ||
         item.expires > s.clock + economy.dropTicks,
     ) ||
-    (s.cart.field !== null &&
-      (s.cart.tile !== economy.exit || s.cart.progress !== 0)) ||
+    (!s.collector && s.extraCarts.length > 0) ||
+    !unique(
+      [s.cart, ...s.extraCarts].flatMap((c) =>
+        c.target === undefined ? [] : [c.target],
+      ),
+    ) ||
+    [s.cart, ...s.extraCarts].some(
+      (c) => c.field !== null && (c.tile !== economy.exit || c.progress !== 0),
+    ) ||
     ids.some((id) => id >= s.nextId) ||
     !unique(tiles) ||
     !unique(plots) ||
@@ -376,6 +572,8 @@ export function decode(raw: string): Save {
     }) ||
     (s.recovery.mode === "fallback" && !s.best) ||
     s.lastCleared > s.best ||
+    s.waveStreaks.some(({ wave }) => wave > s.best) ||
+    !unique(s.waveStreaks.map(({ wave }) => wave)) ||
     (s.result === "fight") !== !!s.enemies.length ||
     (s.legacyBattle && (s.result !== "fight" || s.wave <= lastStoryWave)) ||
     s.enemies.length > battleDefinition(s).count ||
@@ -391,11 +589,16 @@ export function decode(raw: string): Save {
     ) ||
     s.held.some((u) => u.home === undefined || !plots.includes(u.home)) ||
     s.workers.some((w) =>
-      special(w.job)
-        ? !s.studies.includes(w.job) ||
+      isFactory(w.job)
+        ? !s.advanced ||
+          s.lab.era < factories[w.job].era ||
           (w.target !== null &&
             s.sites[w.target - s.plots.length]?.kind !== w.job)
-        : w.target !== null && !plotTask(s, w.job, w.target),
+        : special(w.job)
+          ? !s.studies.includes(w.job) ||
+            (w.target !== null &&
+              s.sites[w.target - s.plots.length]?.kind !== w.job)
+          : w.target !== null && !plotTask(s, w.job, w.target),
     )
   )
     throw Error("不整合なセーブ");
@@ -437,7 +640,7 @@ export function decode(raw: string): Save {
     )
       s.skills.push("frontier");
     for (const w of s.workers) {
-      if (special(w.job) || w.job === "farmer") continue;
+      if (facilityJob(w.job) || w.job === "farmer") continue;
       w.job = "farmer";
       w.target = null;
       w.route = [];
@@ -457,7 +660,7 @@ export function decode(raw: string): Save {
     return false;
   });
   if (!s.collector) {
-    s.stock += s.cart.load;
+    receiveMaterial(s, "stock", s.cart.load);
     s.cart.load = 0;
   }
   if (
@@ -489,6 +692,13 @@ export function decode(raw: string): Save {
     for (const kind of species.options) if (s.souls[kind]) discover(s, kind);
     for (const { soul } of s.drops) if (soul) discover(s, soul);
     if (s.lab.product && !s.lab.left) discover(s, s.lab.product);
+  }
+  if (miners.length) {
+    const refund = miners.reduce(
+      (sum, miner) => sum + goldValue(miner.hireCost ?? mineRules.legacyWage),
+      0n,
+    );
+    if (refund) funds(s, "refund", refund);
   }
   return { version: saveVersion, savedAt: data.savedAt, state: s };
 }

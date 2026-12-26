@@ -1,16 +1,34 @@
-import { displayGold, goldValue } from "../core/gold";
-import { fighters, waveLabel } from "../content/rules";
+import { goldValue } from "../core/gold";
 import { initial, type State } from "../core/game";
 import { key, backup, encode, decode, saveVersion, type Save } from "./save";
 import { resume, elapsed } from "./away";
 type Report = ReturnType<typeof resume>;
+export type AwayReport = Omit<Report, "save">;
 type Status =
   "playing" | "loading" | "damaged" | "failed" | "conflict" | "hidden";
 
 export class Session {
   status: Status = "loading";
-  report = "";
+  report: AwayReport | null = null;
   savedAt = 0;
+  private timeAnchor = Date.now();
+  private monotonicAnchor = performance.now();
+
+  // Use monotonic elapsed time within a session and the last committed
+  // timestamp as a lower bound after reload or system clock rollback.
+  now() {
+    const monotonic = performance.now();
+    const elapsed = monotonic - this.monotonicAnchor;
+    const observed = Math.max(
+      Date.now(),
+      this.savedAt,
+      this.timeAnchor + elapsed,
+    );
+    this.timeAnchor = observed;
+    this.monotonicAnchor = monotonic;
+    return Math.floor(observed);
+  }
+
   private current: string | null = null;
   private pending?: Report;
   private suspended?: Save;
@@ -46,7 +64,7 @@ export class Session {
     return {
       version: saveVersion,
       state: this.game,
-      savedAt: Math.max(Date.now(), this.savedAt),
+      savedAt: this.now(),
     };
   }
   save() {
@@ -71,7 +89,7 @@ export class Session {
   }
   private calculate(save: Save) {
     this.show("loading");
-    const now = Date.now();
+    const now = Math.max(this.now(), save.savedAt);
     const id = ++this.generation;
     if (elapsed(save.savedAt, now) < 500) {
       this.finish(resume(save, now));
@@ -98,34 +116,27 @@ export class Session {
     this.pending = undefined;
     this.suspended = undefined;
     Object.assign(this.game, result.save.state);
+    const { save, ...summary } = result;
     if (
-      result.steps >= 50 ||
-      result.gold ||
-      result.materials ||
-      result.losses ||
-      result.discoveries.length
-    ) {
-      const mode = result.wave
-        ? "Wave " + waveLabel(result.wave) + " 周回"
-        : "農場のみ";
-      this.report =
-        mode +
-        " ・ 有効 " +
-        Math.floor(result.steps / 10) +
-        "秒　資金 " +
-        (goldValue(result.gold) >= 0n ? "+" : "") +
-        displayGold(result.gold) +
-        " G　素材 ＋" +
-        result.materials +
-        "　戦死 " +
-        result.losses +
-        "体" +
-        (result.switched ? "　元のWaveに復帰" : "") +
-        (result.discoveries.length
-          ? "　図鑑に登録 " +
-            result.discoveries.map((kind) => fighters[kind].name).join("・")
-          : "");
-    }
+      goldValue(summary.gold) !== 0n ||
+      summary.materials ||
+      summary.losses ||
+      summary.points ||
+      summary.produced ||
+      summary.kills ||
+      summary.wins ||
+      summary.defeats ||
+      summary.refundOverflow ||
+      summary.discarded ||
+      summary.discoveries.length ||
+      Object.keys(summary.souls).length ||
+      (summary.awayMs >= 10_000 &&
+        (summary.capped ||
+          summary.fundsPaused ||
+          summary.waitingForAllies ||
+          summary.shortages.length))
+    )
+      this.report = summary;
     this.show("playing");
     if (document.hidden) this.hide();
   }
@@ -154,13 +165,16 @@ export class Session {
   replace(save: Save) {
     // A restored file starts at the chosen snapshot, without retroactive payouts.
     if (
-      !this.write({ ...save, savedAt: Date.now() }, this.status !== "damaged")
+      !this.write(
+        { ...save, savedAt: Math.max(save.savedAt, this.now()) },
+        this.status !== "damaged",
+      )
     )
       return;
     this.show("loading");
     location.reload();
   }
-  download(raw = encode(this.game, Date.now())) {
+  download(raw = encode(this.game, this.now())) {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(
       new Blob([raw], { type: "application/json" }),

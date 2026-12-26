@@ -90,10 +90,10 @@ export function enemyDamage(def: Wave, wave: number, kind: EnemyKind) {
 export function enemyArea(kind: EnemyKind, wave: number) {
   switch (kind) {
     case "spore":
-      return { radius: 1.55, falloff: 0.62 };
+      return { radius: 1.2, falloff: 0.42, windup: 5 };
     case "maul":
-      return { radius: 2.05, falloff: 0.72 };
+      return { radius: 1.55, falloff: 0.5, windup: 7 };
     case "warden":
-      if (wave > lastStoryWave) return { radius: 2.45, falloff: 0.8 };
+      if (wave > lastStoryWave) return { radius: 1.9, falloff: 0.58, windup: 10 };
   }
 }

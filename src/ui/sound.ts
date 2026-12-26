@@ -68,17 +68,36 @@ const lastPlayed = new Map<Cue, number>();
 let output: { audio: AudioContext; master: GainNode } | undefined;
 let quietUntil = 0;
 
+const soundKey = "sprout-legion.sound";
+let enabled = true;
+try {
+  enabled = localStorage.getItem(soundKey) !== "off";
+} catch {
+  // Audio is still available in sessions without storage access.
+}
+
 export function soundEnabled() {
-  return !!output;
+  return enabled;
 }
 
 export async function toggleSound() {
-  if (output) {
+  enabled = !enabled;
+  try {
+    localStorage.setItem(soundKey, enabled ? "on" : "off");
+  } catch {
+    // Keep the session's selection.
+  }
+  if (enabled) {
+    await activateSound();
+  } else if (output) {
     const { audio } = output;
     output = undefined;
     await audio.close().catch(() => {});
-    return;
   }
+}
+
+export async function activateSound() {
+  if (!enabled || output) return;
   if (typeof AudioContext === "undefined") return;
   const audio = new AudioContext();
   const master = audio.createGain();

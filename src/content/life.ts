@@ -3,9 +3,6 @@ export const labRules = {
   period: 30,
   cap: 100,
   keep: 10,
-  heal: 6,
-  boost: 2,
-  weak: 2,
 };
 export const eras = ["生き物の里", "魔法農業", "魔導産業", "未来生命工学"];
 export const research = [3, 9, 15];

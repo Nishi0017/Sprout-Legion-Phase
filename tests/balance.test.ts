@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { command, initial, tick, type State } from "../src/core/game";
-import { beds, stockLimit } from "../src/core/estate";
+import { beds } from "../src/core/estate";
 import { farm, farmJobs, stepMs } from "../src/content/rules";
 import { labRules, research } from "../src/content/life";
 import { encode, decode } from "../src/persistence/save";
@@ -111,7 +111,11 @@ function campaign(push = false) {
         else {
           if (!s.workers.some((w) => w.job === "pier"))
             command(s, { type: "hire", job: "pier" });
-          if (s.gear < 3) command(s, { type: "craft", item: "gear" });
+          if (
+            !s.sites.some((site) => site.kind === "processor") &&
+            !command(s, { type: "build", kind: "processor", tile: 19 })
+          )
+            command(s, { type: "factoryRecipe", tile: 19, recipe: "gear" });
         }
       }
       if (
@@ -139,7 +143,7 @@ function campaign(push = false) {
     if (
       Number(s.money) < 0 ||
       s.units.some((unit) => unit.expires! <= s.clock) ||
-      s.stock + s.cart.load > stockLimit(s)
+      s.stock < 0
     )
       throw Error("経済・収容上限違反");
   }
@@ -150,15 +154,17 @@ function campaign(push = false) {
   };
 }
 
-function labWindow(simultaneous: boolean, souls = 6) {
+function productionWindow(simultaneous: boolean, souls = 6) {
   const s = initial();
-  Object.assign(s, { best: 3, advanced: true, stock: 30 });
+  Object.assign(s, { best: 3, advanced: true, stock: 30, money: "500" });
   s.unlocked.push("mash");
   Object.assign(s.lab, { scientist: true, era: 3, parts: 6 });
   const products = simultaneous
     ? (["forge", "mist"] as const)
     : (["forge"] as const);
-  // Fixed inputs isolate the shared laboratory slot from combat and drop rates.
+  doAction(s, { type: "build", kind: "workshop", tile: 18 });
+  if (simultaneous) doAction(s, { type: "build", kind: "culture", tile: 19 });
+  // Fixed inputs isolate the independent facilities from combat and drops.
   s.souls.slime = souls;
   doAction(s, { type: "reserve", index: 0, crop: "slime", count: 4 });
   for (let i = 0; i < 4; i++) {
@@ -171,16 +177,14 @@ function labWindow(simultaneous: boolean, souls = 6) {
   let occupied = 0;
   for (let i = 0; i < 600; i++) {
     if (i % 10 === 0) {
-      if (s.lab.product && !s.lab.left)
-        doAction(s, { type: "lab", task: "collect" });
       for (const task of products) {
-        const product = s.lab.product;
+        const tile = task === "forge" ? 18 : 19;
         if ((s.stats.produced[task] ?? 0) >= 3) continue;
-        const error = command(s, { type: "lab", task }, true);
-        if (product && error === "設備使用中") attemptsBlocked++;
+        const error = command(s, { type: "produceFactory", tile }, true);
+        if (error === "生産中") attemptsBlocked++;
       }
     }
-    if (s.lab.product) occupied++;
+    if (s.sites.some((b) => b.factory?.cycle)) occupied++;
     tick(s, true);
     for (const kind of products)
       if (s.stats.produced[kind]) completions[kind] ??= seconds(s.clock);
@@ -194,20 +198,20 @@ function labWindow(simultaneous: boolean, souls = 6) {
   };
 }
 
-it("6.5-F 新規開始から30分・研究所共用枠・24時間離席を計測", () => {
+it("6.5-F 新規開始から30分・独立生産枠・24時間離席を計測", () => {
   const { s, ...summary } = campaign();
   expect(summary.milestones.automation).toBeGreaterThan(0);
   expect(s.lab.era).toBe(3);
   expect(s.collector).toBe(true);
   const lab = {
-    solo: labWindow(false),
-    shared: labWindow(true),
-    scarceSouls: labWindow(true, 3),
+    solo: productionWindow(false),
+    parallel: productionWindow(true),
+    scarceSouls: productionWindow(true, 3),
   };
   const { s: advancing, ...advanceSummary } = campaign(true);
   expect(advancing.best).toBeGreaterThan(s.best);
-  expect(lab.shared.firstCompleted.mist).toBeGreaterThan(
-    lab.shared.firstCompleted.forge,
+  expect(lab.parallel.firstCompleted.mist).toBeLessThan(
+    lab.parallel.firstCompleted.forge,
   );
   const away: Record<string, unknown> = {};
   for (const auto of [false, true]) {

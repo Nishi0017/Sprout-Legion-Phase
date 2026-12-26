@@ -1,43 +1,75 @@
+import { discountedCost, passivePercent } from "./renown";
+import type { ProductionCost } from "./productionCost";
 import { newAlly } from "./allies";
-import { missingAmount, type Requirement } from "./requirements";
+import { type Requirement } from "./requirements";
 import { funds, recordProduction } from "./statistics";
 import { goldValue } from "./gold";
 import {
   labRules as rules,
   research,
-  processing,
   recipes,
   type Life,
 } from "../content/life";
-import { economy, gate } from "../content/rules";
+import { gate } from "../content/rules";
 import type { State } from "./game";
-export function lab() {
+type Lab = {
+  era: number;
+  scientist: boolean;
+  points: number;
+  progress: number;
+  researchRemainder: number;
+  productCost?: ProductionCost;
+  auto: boolean;
+  parts: number;
+  fluid: number;
+  product: Life | null;
+  left: number;
+};
+
+export function lab(): Lab {
   return {
     era: 0,
     scientist: false,
     points: 0,
     progress: 0,
+    researchRemainder: 0,
     auto: false,
     parts: 0,
     fluid: 0,
-    product: null as Life | null,
+    product: null,
     left: 0,
   };
 }
 export type LabAction = {
   type: "lab";
-  task: "hire" | "study" | "auto" | "collect" | keyof typeof processing | Life;
+  task: "hire" | "study" | "auto" | "collect";
 };
-export function advanceLab(s: State) {
+export function advanceResearch(s: State, fifths: number, bonus = 0) {
   const l = s.lab;
-  if (l.scientist && l.points < rules.cap && ++l.progress >= rules.period) {
-    l.progress = 0;
+  if (!l.scientist || l.points >= rules.cap) return;
+  const scaledBonus =
+    s.shop.researchCarry + bonus + fifths * passivePercent(s, "research");
+  s.shop.researchCarry = scaledBonus % 100;
+  const progress = l.researchRemainder + fifths + Math.floor(scaledBonus / 100);
+  l.researchRemainder = progress % 5;
+  l.progress += Math.floor(progress / 5);
+  if (l.progress >= rules.period) {
+    l.progress -= rules.period;
     l.points++;
   }
-  if (l.left && --l.left === 0 && l.product) recordProduction(s, l.product);
-  if (l.auto && s.stock > rules.keep) {
-    funds(s, "sale", (s.stock - rules.keep) * economy.sale);
-    s.stock = rules.keep;
+}
+
+export function advanceLab(
+  s: State,
+  researchFifths = 5,
+  production = 1,
+  researchBonus = 0,
+) {
+  const l = s.lab;
+  advanceResearch(s, researchFifths, researchBonus);
+  if (l.left) {
+    l.left = Math.max(0, l.left - production);
+    if (!l.left && l.product) recordProduction(s, l.product);
   }
 }
 export function recipeInputs(k: Life): Requirement[] {
@@ -51,14 +83,6 @@ export function recipeInputs(k: Life): Requirement[] {
   return inputs.filter(({ amount }) => amount > 0);
 }
 
-export function recipeBlock(s: State, k: Life) {
-  if (!s.advanced) return "里への昇格が必要です";
-  if (s.lab.era < recipes[k].era) return "未解放";
-  if (s.lab.product) return "設備使用中";
-  if (recipeInputs(k).some((input) => missingAmount(s, input)))
-    return "倉庫素材・加工品・スライム魂を確認してください";
-  return "";
-}
 export function dispatchBlock(s: State) {
   if (!s.lab.product || s.lab.left) return "完成前です";
   return "";
@@ -69,9 +93,10 @@ export function operate(s: State, k: LabAction["task"]) {
   if (!s.advanced) return "里への昇格が必要です";
   if (k === "hire") {
     const money = goldValue(s.money);
-    if (l.scientist || money < rules.hire)
+    const cost = discountedCost(s, rules.hire, "hire");
+    if (l.scientist || money < goldValue(cost))
       return "雇用済み、または資金不足です";
-    funds(s, "hire", rules.hire);
+    funds(s, "hire", cost);
     l.scientist = true;
   } else if (k === "study") {
     const cost = research[l.era];
@@ -81,28 +106,12 @@ export function operate(s: State, k: LabAction["task"]) {
   } else if (k === "auto") {
     if (l.era < 2) return "魔導産業で解放します";
     l.auto = !l.auto;
-  } else if (k === "parts" || k === "fluid") {
-    const p = processing[k];
-    if (l.era < p.era || s.stock < p.cost || l[k] >= rules.cap)
-      return "未研究、素材不足または保管上限です";
-    s.stock -= p.cost;
-    l[k]++;
   } else if (k === "collect") {
     const block = dispatchBlock(s);
     if (block || !l.product) return block;
-    s.units.push(newAlly(s, l.product, gate.x - 3, gate.y));
+    s.units.push(newAlly(s, l.product, gate.x - 3, gate.y, l.productCost));
+    delete l.productCost;
     l.product = null;
-  } else {
-    if (!Object.hasOwn(recipes, k)) return "未知のレシピです";
-    const r = recipes[k];
-    const error = recipeBlock(s, k);
-    if (error) return error;
-    s.stock -= r.stock;
-    l.parts -= r.parts;
-    l.fluid -= r.fluid;
-    s.souls.slime -= r.souls;
-    l.product = k;
-    l.left = r.ticks;
-  }
+  } else return "新規生産は独立施設で行います";
   return "";
 }

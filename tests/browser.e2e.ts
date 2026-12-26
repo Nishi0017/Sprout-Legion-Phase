@@ -4,6 +4,104 @@ import { test, expect, type Page } from "@playwright/test";
 import { newAlly } from "../src/core/allies";
 import { command, initial } from "../src/core/game";
 import { encode } from "../src/persistence/save";
+const exactButton = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+const pickSkill = (
+  page: Page,
+  name: string,
+  method: "click" | "tap" = "click",
+) =>
+  page
+    .locator(".skill-node")
+    .getByRole("button", { name, exact: true })
+    [method]();
+
+async function setMode(page: Page, text: string) {
+  await exactButton(page, "出撃モード").click();
+  await page
+    .getByRole("dialog", { name: "出撃モードを選択" })
+    .getByRole("button", { name: new RegExp("^" + text) })
+    .click();
+}
+async function useControl(page: Page, label: string, method: "click" | "tap") {
+  if (
+    label.endsWith("を解放") &&
+    (await page.getByRole("region", { name: "スキルツリー" }).count())
+  ) {
+    await pickSkill(page, label.slice(0, -3), method);
+  }
+  const away = exactButton(page, "離席リザルトを閉じる");
+  if (await away.isVisible()) await away[method]();
+  if (label === "スキルツリー") {
+    await page
+      .getByRole("navigation", { name: "主要メニュー" })
+      .getByRole("button", { name: "研究", exact: true })
+      [method]();
+    return;
+  }
+  const primary = page.getByRole("navigation", { name: "主要メニュー" });
+  const panel = page.locator(".side-panel");
+  if (label === "農場" || label === "戦場") {
+    const map = exactButton(page, "マップ");
+    if ((await map.getAttribute("aria-expanded")) !== "true")
+      await map[method]();
+  }
+  if (
+    /^雇用 \d+\/\d+$/.test(label) ||
+    label === "栽培設定" ||
+    label === "保存・案内"
+  ) {
+    label = label.startsWith("雇用")
+      ? "NPC雇用"
+      : label === "保存・案内"
+        ? "設定・保存"
+        : label;
+    if (
+      !(await panel.getByRole("button", { name: label, exact: true }).count())
+    ) {
+      await primary
+        .getByRole("button", { name: "経営", exact: true })
+        [method]();
+    }
+  }
+  const shortcuts: Record<string, string> = {
+    在庫: "倉庫",
+    統計: "経営統計",
+    里: "生き物の里",
+  };
+  if (
+    (label in shortcuts || ["NPC雇用", "採掘所", "生産施設"].includes(label)) &&
+    !(await panel.getByRole("button", { name: label, exact: true }).count()) &&
+    !(await panel.locator(".management-grid").count())
+  ) {
+    await primary.getByRole("button", { name: "経営", exact: true })[method]();
+  }
+  if (await panel.locator(".management-grid").count()) {
+    if (
+      label === "研究" &&
+      !(await panel.getByRole("button", { name: "研究", exact: true }).count())
+    ) {
+      await exactButton(page, "倉庫")[method]();
+    } else label = shortcuts[label] ?? label;
+  }
+  if (label === "水やり" || label === "種まき") {
+    const work = exactButton(page, "作業");
+    if ((await work.getAttribute("aria-pressed")) !== "true")
+      await work[method]();
+    return;
+  }
+  if (label === "収穫") label = "回収";
+  if (label === "停止予約") label = "出撃停止";
+  if (label === "建設を終了") label = "建設モードを終了";
+  if (label === "範囲指定を終了") label = "栽培範囲指定を終了";
+  const inside = panel.getByRole("button", { name: label, exact: true });
+  await (
+    (await inside.count()) && label !== "経営"
+      ? inside
+      : exactButton(page, label)
+  )[method]();
+}
+
 const eraButton = (index: number) =>
   `${eras[index + 1]}へ進む ${eraResearch[index]} pt`;
 
@@ -19,6 +117,7 @@ async function startWithHouse(page: Page, pausePurchases = false) {
   if (pausePurchases) {
     game.recovery.mode = "pause";
     game.preparing = true;
+    game.sortieStopped = true;
   }
   await page.addInitScript(
     (raw) => {
@@ -46,10 +145,12 @@ for (const mobile of [false, true]) {
       await page.goto("/");
       const canvas = page.locator("#world canvas");
       await expect(canvas).toBeVisible();
+      await expect(exactButton(page, "出撃モード")).toContainText("自動攻略");
+      await setMode(page, "1戦のみ");
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
       const gold = page.locator("strong");
-      await button("農場").click();
+      await useControl(page, "農場", "click");
       const box = (await canvas.boundingBox())!;
       const zoom = box.height / 256;
       const x = box.x + (mobile ? box.width / 2 - 16 * zoom : 112 * zoom);
@@ -96,24 +197,25 @@ for (const mobile of [false, true]) {
       }
       await expect.poll(async () => (await view()) !== before).toBe(true);
       await expect(gold).toHaveText("50 G");
-      await button("農場").click();
+      await useControl(page, "農場", "click");
       await page.waitForTimeout(150);
+      await useControl(page, "種まき", "click");
       await tap();
       await expect(gold).toHaveText("49 G");
-      await button("水やり").click();
+      await useControl(page, "水やり", "click");
       await tap();
       await expect(page.getByRole("status")).toContainText("成長中");
-      await expect(page.getByRole("status")).toContainText("「収穫」", {
+      await expect(page.getByRole("status")).toContainText("「回収」", {
         timeout: 10000,
       });
-      await button("収穫").click();
+      await useControl(page, "収穫", "click");
       await tap();
       await expect(page.locator("footer")).toContainText("移動 1");
-      await button("戦場").click();
+      await useControl(page, "戦場", "click");
       await expect(page.locator("footer")).toContainText("移動 0");
       await page.screenshot({ path: test.info().outputPath("battle.png") });
       const harvestTop = () =>
-        button("収穫").evaluate(
+        button("回収").evaluate(
           (el) => el.getBoundingClientRect().top + window.scrollY,
         );
       const beforeReward = await harvestTop();
@@ -126,17 +228,17 @@ for (const mobile of [false, true]) {
       await page.screenshot({
         path: test.info().outputPath("first-clear.png"),
       });
-      await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
-      await button("農場").click();
-      await button("種まき").click();
+      await expect(page.locator(".waveLabel")).toHaveText("Wave 1-2");
+      await useControl(page, "農場", "click");
+      await useControl(page, "種まき", "click");
       await tap();
       await expect(gold).toHaveText("73 G");
       await expect(page.locator("footer")).toContainText("勝利");
 
       const press = async (name: string) =>
         mobile ? button(name).tap() : button(name).click();
-      await press("経営");
-      await press("統計");
+      await useControl(page, "経営", "click");
+      await useControl(page, "統計", "click");
       const totals = page.getByRole("region", { name: "累計の統計" });
       await expect(totals).toContainText("生産1 体");
       const fillsPanel = async (card: typeof totals) =>
@@ -156,13 +258,14 @@ for (const mobile of [false, true]) {
       await page.screenshot({
         path: test.info().outputPath("economy-stats.png"),
       });
-      await press("図鑑");
+      await useControl(page, "図鑑", "click");
       const slimeEntry = page.getByRole("article", {
         name: "スライム",
         exact: true,
       });
       await expect(slimeEntry).toContainText("発見済み");
-      expect(await fillsPanel(slimeEntry)).toBe(true);
+      await expect(slimeEntry.getByText("HP", { exact: true })).toBeHidden();
+      await expect(slimeEntry).toBeVisible();
       await expect(slimeEntry.locator("img")).toHaveAttribute(
         "src",
         /^data:image\/png/,
@@ -187,7 +290,7 @@ for (const mobile of [false, true]) {
         await page.setViewportSize({ width: 844, height: 390 });
         await expect
           .poll(async () => (await canvas.boundingBox())!.width)
-          .toBeLessThan(580);
+          .toBeLessThanOrEqual(844);
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(844);
@@ -200,7 +303,13 @@ test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて�
   page,
 }) => {
   const game = initial();
-  Object.assign(game, { best: 1, wave: 2, money: "74", tutorial: "manual" });
+  Object.assign(game, {
+    best: 1,
+    wave: 2,
+    money: "74",
+    tutorial: "manual",
+    sortieMode: "single",
+  });
   command(game, { type: "wave", wave: 2 });
   await page.addInitScript(
     (raw) => {
@@ -221,23 +330,23 @@ test("初勝利後の敗北から攻略済みWaveを選び、仲間を育てて�
   await expect(status).not.toContainText("初勝利");
   await expect(page.locator("strong")).toHaveText("74 G");
   await expect(button("出撃開始")).toBeDisabled();
-  await button("前のWave").click();
+  await useControl(page, "前のWave", "click");
   await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
   await expect(button("出撃開始")).toBeDisabled();
 
-  await button("農場").click();
+  await useControl(page, "農場", "click");
   const box = (await page.locator("canvas").boundingBox())!;
   const zoom = box.height / 256;
   const plot = () => page.mouse.click(box.x + 112 * zoom, box.y + 112 * zoom);
-  await button("種まき").click();
+  await useControl(page, "種まき", "click");
   await plot();
-  await button("水やり").click();
+  await useControl(page, "水やり", "click");
   await plot();
-  await expect(status).toContainText("収穫", { timeout: 10000 });
-  await button("収穫").click();
+  await expect(status).toContainText("回収", { timeout: 20000 });
+  await useControl(page, "収穫", "click");
   await plot();
   await expect(button("出撃開始")).toBeEnabled();
-  await button("出撃開始").click();
+  await useControl(page, "出撃開始", "click");
   await expect(page.locator("footer")).toContainText("門 12/12");
 });
 
@@ -260,7 +369,7 @@ test("スマホの連続収穫中はカメラが移動せず4体を収穫でき�
   await page.goto("/");
   const canvas = page.locator("canvas");
   await expect(canvas).toBeVisible();
-  await page.getByRole("button", { name: "収穫", exact: true }).tap();
+  await useControl(page, "収穫", "tap");
   const box = (await canvas.boundingBox())!;
   const zoom = box.height / 256;
   for (let i = 0; i < 4; i++) {
@@ -284,9 +393,10 @@ test("手動で雇用費を稼ぎ、畑の管理人による栽培・出撃と�
     page.getByRole("button", { name, exact: true });
   const canvas = page.locator("#world canvas");
   await expect(canvas).toBeVisible();
+  await setMode(page, "1戦のみ");
   const box = (await canvas.boundingBox())!;
   const tend = async (name: string) => {
-    await button(name).click();
+    await useControl(page, name, "click");
     for (const x of [112, 144])
       for (const y of [112, 144])
         await page.mouse.click(
@@ -297,40 +407,45 @@ test("手動で雇用費を稼ぎ、畑の管理人による栽培・出撃と�
   await tend("種まき");
   await expect(page.locator("strong")).toHaveText("46 G");
   await tend("水やり");
-  await expect(page.getByRole("status")).toContainText("「収穫」", {
+  await expect(page.getByRole("status")).toContainText("「回収」", {
     timeout: 10000,
   });
   // All four beds must have finished growing before the first harvest.
   await page.waitForTimeout(500);
   await tend("収穫");
   await expect(page.locator("footer")).toContainText("勝利");
-  await page.getByLabel("出撃モード").selectOption("repeat");
-  await button("出撃開始").click();
+  await useControl(page, "出撃モード", "click");
+  await page
+    .getByRole("dialog", { name: "出撃モードを選択" })
+    .getByRole("button", { name: /同じWaveを周回/ })
+    .click();
+  await useControl(page, "前のWave", "click");
+  await useControl(page, "出撃開始", "click");
   await expect(page.locator("header")).toContainText("軍団 4 体");
   const funds = async () =>
     Number((await page.locator("strong").innerText()).split(" ")[0]);
   await expect.poll(funds, { timeout: 100000 }).toBeGreaterThanOrEqual(165);
-  await button("建設").click();
-  await button("住宅 30 G").click();
+  await useControl(page, "建設", "click");
+  await useControl(page, "住宅 30 G", "click");
   await tapFarmTile(page, 33, false);
   await tapFarmTile(page, 33, false);
-  await button("建設を終了").click();
-  await button("雇用 0/3").click();
-  await button("畑の管理人を雇用").click();
+  await useControl(page, "建設を終了", "click");
+  await useControl(page, "雇用 0/3", "click");
+  await useControl(page, "畑の管理人を雇用", "click");
   await expect(page.getByRole("dialog")).toContainText("種まき・水やり・収穫");
-  await button("閉じる").click();
+  await useControl(page, "閉じる", "click");
   await expect(page.locator("footer")).toContainText(/移動 [1-9]/, {
     timeout: 25000,
   });
   await page.screenshot({ path: test.info().outputPath("staff.png") });
   await expect.poll(funds, { timeout: 60000 }).toBeGreaterThanOrEqual(65);
-  await button("栽培設定").click();
-  await button("マッシュを研究").click();
-  await button("マッシュの栽培を解放").click();
-  await button("閉じる").click();
-  await button("栽培設定").click();
-  await button("マッシュを選択").click();
-  await button("マップで栽培範囲を指定").click();
+  await useControl(page, "栽培設定", "click");
+  await useControl(page, "マッシュを研究", "click");
+  await useControl(page, "マッシュの栽培を解放", "click");
+  await useControl(page, "閉じる", "click");
+  await useControl(page, "栽培設定", "click");
+  await useControl(page, "マッシュを選択", "click");
+  await useControl(page, "マップで栽培範囲を指定", "click");
   const scale = box.height / 256;
   await page.mouse.move(box.x + 80 * scale, box.y + 90 * scale);
   await page.mouse.down();
@@ -342,11 +457,11 @@ test("手動で雇用費を稼ぎ、畑の管理人による栽培・出撃と�
     ),
   );
   expect(plans).toEqual(["mash", "mash", "slime", "slime"]);
-  await button("範囲指定を終了").click();
-  await button("雇用 1/3").click();
-  await button("畑の管理人を解雇").click();
-  await button("閉じる").click();
-  await expect(button("雇用 0/3")).toBeVisible();
+  await useControl(page, "範囲指定を終了", "click");
+  await useControl(page, "雇用 1/3", "click");
+  await useControl(page, "畑の管理人を解雇", "click");
+  await useControl(page, "閉じる", "click");
+  await expect(page.locator(".hud")).toContainText("NPC 0/0");
 });
 test("スマホで雇用・資金不足・解雇", async ({ browser }) => {
   const page = await browser.newPage({
@@ -357,15 +472,16 @@ test("スマホで雇用・資金不足・解雇", async ({ browser }) => {
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
-  await tap("雇用 0/3");
+  await useControl(page, "雇用 0/3", "tap");
   await tap("畑の管理人を雇用");
   await tap("畑の管理人を雇用");
   await expect(page.getByRole("alert")).toContainText("資金");
   await tap("畑の管理人を解雇");
   await tap("閉じる");
   await expect(page.locator("strong")).toHaveText("10 G");
-  await tap("栽培設定");
+  await useControl(page, "栽培設定", "tap");
   await tap("ソーンを研究");
+  await pickSkill(page, "ソーンの栽培", "tap");
   await expect(
     page.getByRole("button", { name: "ソーンの栽培を解放" }),
   ).toBeDisabled();
@@ -397,6 +513,7 @@ test("スマホの農場で道路の建設・移動・強化・撤去、出撃�
   });
   await startWithHouse(page);
   await page.goto("/");
+  await setMode(page, "1戦のみ");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
   await tap("建設");
@@ -420,29 +537,33 @@ test("スマホの農場で道路の建設・移動・強化・撤去、出撃�
   await tap("強化 10 G");
   await expect(build).toContainText("道路 Lv.2");
   await tap("撤去");
-  await tap("建設を終了");
+  await useControl(page, "建設を終了", "tap");
   const plot = () => tapFarmTile(page, 27);
+  await useControl(page, "種まき", "tap");
   await plot();
-  await tap("水やり");
+  await useControl(page, "水やり", "tap");
   await plot();
-  await expect(page.getByRole("status")).toContainText("「収穫」", {
+  await expect(page.getByRole("status")).toContainText("「回収」", {
     timeout: 9000,
   });
-  await tap("収穫");
+  await useControl(page, "収穫", "tap");
   await plot();
   await expect(page.locator("header")).toContainText("軍団 1 体");
   await expect(page.locator("strong")).toHaveText("54 G", { timeout: 25000 });
-  await tap("雇用 0/3");
+  await useControl(page, "雇用 0/3", "tap");
   await tap("回収係を雇用 40 G");
   await expect(
     page.getByRole("button", { name: "回収係を解雇" }),
   ).toBeVisible();
   await tap("閉じる");
-  await tap("経営");
-  await tap("在庫");
-  await expect(page.getByRole("dialog")).toContainText(/倉庫 [1-9]\d*\/30/, {
-    timeout: 23000,
-  });
+  await useControl(page, "経営", "tap");
+  await useControl(page, "在庫", "tap");
+  await expect(page.getByRole("dialog")).toContainText(
+    /倉庫 [1-9]\d*（上限なし）/,
+    {
+      timeout: 23000,
+    },
+  );
   const sale = page.getByRole("button", {
     name: /倉庫素材を売却 ＋[1-9]\d* G/,
   });
@@ -463,12 +584,12 @@ test("スマホで保存、再読込、書き出しと復元、破損復旧", as
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
-  await tap("雇用 0/3");
+  await useControl(page, "雇用 0/3", "tap");
   await tap("畑の管理人を雇用");
   await tap("閉じる");
   await page.reload();
   await expect(page.locator("strong")).toHaveText("10 G");
-  await tap("保存・案内");
+  await useControl(page, "保存・案内", "tap");
   await tap("今すぐ保存");
   const file = page.waitForEvent("download");
   await tap("JSONを書き出す");
@@ -476,10 +597,10 @@ test("スマホで保存、再読込、書き出しと復元、破損復旧", as
   page.on("dialog", (d) => d.accept());
   await tap("データを初期化");
   await expect(page.locator("strong")).toHaveText("50 G");
-  await tap("保存・案内");
+  await useControl(page, "保存・案内", "tap");
   await page.locator("input[type=file]").setInputFiles(path!);
   await expect(page.locator("strong")).toHaveText("10 G");
-  await tap("保存・案内");
+  await useControl(page, "保存・案内", "tap");
   await tap("今すぐ保存");
   await page.evaluate(() =>
     localStorage.setItem("sprout-legion.save", "broken"),
@@ -508,7 +629,7 @@ test("背景化して復帰、長時間の離席計算を再読込で二重取�
     localStorage.setItem(key, JSON.stringify(data));
   });
   await page.reload();
-  await expect(page.locator(".report")).toContainText("43200秒", {
+  await expect(page.locator(".away-result")).toContainText("最大24時間", {
     timeout: 20000,
   });
   const money = await page.locator("strong").innerText();
@@ -524,7 +645,7 @@ test("背景化して復帰、長時間の離席計算を再読込で二重取�
 test("保存失敗を表示し、空き容量復旧後に進行を維持する", async ({ page }) => {
   await startWithHouse(page, true);
   await page.goto("/");
-  await page.getByRole("button", { name: "雇用 0/3" }).click();
+  await useControl(page, "雇用 0/3", "click");
   await page.evaluate(() => {
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -538,9 +659,10 @@ test("保存失敗を表示し、空き容量復旧後に進行を維持する",
   await expect(page.locator("strong")).toHaveText("10 G");
 });
 
-test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで担当", async ({
+test("スマホで里へ進化し、加工場で釣り具を生産して釣り人が出撃まで担当", async ({
   browser,
 }) => {
+  test.setTimeout(100000);
   const page = await browser.newPage({
     hasTouch: true,
     viewport: { width: 390, height: 844 },
@@ -551,8 +673,9 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap({ timeout: 6000 });
-  await tap("経営");
-  await tap("スキルツリー");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "スキルツリー", "tap");
+  await pickSkill(page, "生き物の里", "tap");
   await expect(
     page.getByRole("button", { name: "生き物の里を解放" }),
   ).toBeDisabled();
@@ -563,7 +686,7 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
     Object.assign(data.state, {
       money: "1500",
       best: 0,
-      stock: 10,
+      stock: 40,
       unlocked: ["slime", "mash"],
     });
     data.state.souls.slime = 2;
@@ -573,12 +696,12 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
     localStorage.setItem(k, JSON.stringify(data));
   });
   await page.reload();
-  await tap("経営");
-  await tap("スキルツリー");
-  await tap("生き物の里を解放");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "スキルツリー", "tap");
+  await useControl(page, "生き物の里を解放", "tap");
   for (const name of ["牧場を解放", "池を解放", "釣り場を解放"])
-    await tap(name);
-  await tap("里");
+    await useControl(page, name, "tap");
+  await useControl(page, "里", "tap");
   await tap("牧場を建設 160 G");
   await expect(
     page.getByRole("button", { name: "牧場 160 G", exact: true }),
@@ -587,21 +710,29 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
     "牧場 160 G",
     "池 140 G",
     "釣り場 120 G",
+    "加工場 100 G",
   ].entries()) {
     await tap(name);
     await tapFarmTile(page, i + 18);
     await tapFarmTile(page, i + 18);
   }
-  await tap("建設を終了");
-  await tap("雇用 0/3");
+  await useControl(page, "建設を終了", "tap");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "生産施設", "tap");
+  await tap("次回の生産を停止");
+  const factory = page.getByRole("region", { name: "加工場 マス 22" });
+  await factory.getByLabel("生産レシピ").selectOption("gear");
+  await tap("再開");
+  await tap("閉じる");
+  await useControl(page, "雇用 0/3", "tap");
   await tap("釣り人を雇用");
   await tap("閉じる");
   await expect(page.locator("header")).toContainText("軍団 1 体", {
     timeout: 22000,
   });
   await page.reload();
-  await tap("経営");
-  await tap("里");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "里", "tap");
   await expect(page.getByRole("dialog")).toContainText("釣り人 1人");
   await page.screenshot({ path: test.info().outputPath("village.png") });
   expect(
@@ -611,7 +742,7 @@ test("スマホで里へ進化し、3施設を建設、釣り人が出撃まで�
   await page.close();
 });
 
-test("スマホで研究員を雇い、工房で加工・製造して再読込後に出撃", async ({
+test("スマホで研究員を雇い、時代研究から独立生産施設を解放", async ({
   browser,
 }) => {
   test.setTimeout(90000);
@@ -622,7 +753,7 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap({ timeout: 6000 });
-  await tap("経営");
+  await useControl(page, "経営", "tap");
   await page.evaluate(() => {
     window.dispatchEvent(new Event("pagehide"));
     const key = "sprout-legion.save",
@@ -638,8 +769,8 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
   });
   const open = async () => {
     await page.reload();
-    await tap("経営");
-    await tap("研究");
+    await useControl(page, "経営", "tap");
+    await useControl(page, "研究", "tap");
     await tap("生命研究所へ");
     await expect(page.locator(".life-lab")).toHaveAttribute("open", "");
   };
@@ -653,41 +784,19 @@ test("スマホで研究員を雇い、工房で加工・製造して再読込�
     });
     await tap(name);
   }
-  await tap("生産");
-  const picker = page.getByLabel("生産レシピ");
-  await picker.selectOption("queen");
+  await expect(page.locator(".life-lab")).toContainText(
+    "新規生産・加工は「経営 → 生産施設」",
+  );
+  await useControl(page, "生産施設", "tap");
   await expect(
-    page.getByRole("button", { name: "祭壇・星の大精霊（回復）を生産" }),
-  ).toBeDisabled();
-  await expect(
-    page.getByText("未来生命工学で解放", { exact: true }),
+    page.getByRole("button", { name: /製造工房を建てる/ }),
   ).toBeVisible();
-  await expect(page.getByText("所持 0個 / 必要 4個")).toBeVisible();
-  await expect(page.getByText("不足 4個", { exact: true })).toBeVisible();
-  await picker.selectOption("forge");
-  const produce = page.getByRole("button", {
-    name: "工房・炉心ゴーレム（支援）を生産",
-  });
-  await expect(produce).toBeDisabled();
-  await expect(page.getByText("不足 2個", { exact: true })).toBeVisible();
-  await tap("加工へ");
-  await tap("部品を加工（素材2）");
-  await tap("生産");
-  await expect(picker).toHaveValue("forge");
-  await expect(produce).toBeDisabled();
-  await expect(page.getByText("不足 1個", { exact: true })).toBeVisible();
-  await tap("加工へ");
-  await tap("部品を加工（素材2）");
-  await tap("生産");
-  await expect(produce).toBeEnabled();
-  await page.screenshot({ path: test.info().outputPath("recipe.png") });
-  await produce.tap();
-  await open();
   await expect(
-    page.getByRole("button", { name: "炉心ゴーレム出撃" }),
-  ).toBeEnabled({ timeout: 12000 });
-  await tap("炉心ゴーレム出撃");
-  await expect(page.locator("header")).toContainText("軍団 1 体");
+    page.getByRole("button", { name: /加工場を建てる/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /培養施設を建てる/ }),
+  ).toHaveCount(0);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(360);
@@ -705,6 +814,7 @@ for (const mobile of [false, true]) {
           : { width: 1280, height: 820 },
       });
       await page.goto("/");
+      await setMode(page, "1戦のみ");
       const click = async (name: string) => {
         const el = page.getByRole("button", { name, exact: true });
         if (mobile) await el.tap();
@@ -722,31 +832,35 @@ for (const mobile of [false, true]) {
         else await page.mouse.click(x, y);
       };
       await expect(status).toContainText("種まき");
-      await expect(page.locator("button.suggest")).toHaveText("種まき");
+      await expect(page.locator("button.suggest")).toHaveAccessibleName("作業");
       await expect(canvas).toBeVisible();
       await page.screenshot({ path: test.info().outputPath("intro.png") });
+      await useControl(page, "種まき", mobile ? "tap" : "click");
       await plot();
       await expect(status).toContainText("水やり");
       await page.reload();
-      await expect(page.locator("button.suggest")).toHaveText("水やり");
-      await click("水やり");
+      await expect(page.locator("button.suggest")).toHaveAccessibleName("作業");
+      await useControl(page, "水やり", mobile ? "tap" : "click");
       await plot();
       await expect(status).toContainText("成長中");
-      await expect(page.locator("button.suggest")).toHaveText("収穫", {
-        timeout: 12000,
-      });
-      await click("収穫");
+      await expect(page.locator("button.suggest")).toHaveAccessibleName(
+        "回収",
+        {
+          timeout: 12000,
+        },
+      );
+      await useControl(page, "収穫", mobile ? "tap" : "click");
       await plot();
       await expect(status).toContainText("初出撃");
       await expect(status).toContainText("自動戦闘", { timeout: 7000 });
       await page.screenshot({ path: test.info().outputPath("follow.png") });
       if (mobile) {
-        await click("農場");
+        await useControl(page, "農場", mobile ? "tap" : "click");
         await expect(status).toContainText("「戦場」");
-        await click("戦場");
+        await useControl(page, "戦場", mobile ? "tap" : "click");
       }
       await expect(status).toContainText("住宅を建てよう", { timeout: 23000 });
-      await click("雇用 0/0");
+      await useControl(page, "雇用 0/0", mobile ? "tap" : "click");
       await expect(
         page.getByRole("button", { name: "畑の管理人を雇用" }),
       ).toBeDisabled();
@@ -755,18 +869,16 @@ for (const mobile of [false, true]) {
       await expect(page.locator("header strong")).toHaveText("74 G");
       await tapFarmTile(page, 33, mobile);
       await expect(page.locator("header strong")).toHaveText("44 G");
-      await click("建設を終了");
-      await click("雇用 0/3");
-      await expect(page.locator(".panel button.suggest")).toHaveAccessibleName(
-        "畑の管理人を雇用",
-      );
+      await useControl(page, "建設を終了", mobile ? "tap" : "click");
+      await useControl(page, "雇用 0/3", mobile ? "tap" : "click");
+      await expect(
+        page.locator(".side-panel button.suggest"),
+      ).toHaveAccessibleName("畑の管理人を雇用");
       await click("畑の管理人を雇用");
       await expect(page.getByRole("dialog")).toContainText("雇用達成");
       await click("閉じる");
       await page.reload();
-      await expect(
-        page.getByRole("button", { name: "雇用 1/3" }),
-      ).toBeVisible();
+      await expect(page.locator(".hud")).toContainText(/NPC [01]\/1/);
       await expect(page.locator(".skip")).toHaveCount(0);
       await page.close();
     },
@@ -793,7 +905,7 @@ for (const mobile of [false, true]) {
       await expect(page.locator(".suggest")).toHaveCount(0);
       await page.getByRole("button", { name: "経営" }).click();
       await expect(
-        page.getByRole("button", { name: "里", exact: true }),
+        page.getByRole("button", { name: "生き物の里", exact: true }),
       ).toBeEnabled();
       await page.close();
     },
@@ -813,7 +925,12 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
     window.dispatchEvent(new Event("pagehide"));
     const key = "sprout-legion.save";
     const data = JSON.parse(localStorage.getItem(key)!);
-    Object.assign(data.state, { wave: 10, best: 10, tutorial: "skip" });
+    Object.assign(data.state, {
+      wave: 10,
+      best: 10,
+      tutorial: "skip",
+      sortieStopped: true,
+    });
     data.state.plots[0].stage = "ready";
     localStorage.setItem(key, JSON.stringify(data));
   });
@@ -832,8 +949,8 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
   await expect(label).toHaveText("Wave 1-10");
   const sortie = page.getByRole("button", { name: "出撃開始", exact: true });
   await expect(sortie).toBeDisabled();
-  await page.getByRole("button", { name: "農場", exact: true }).tap();
-  await page.getByRole("button", { name: "収穫", exact: true }).tap();
+  await useControl(page, "農場", "tap");
+  await useControl(page, "収穫", "tap");
   const box = (await page.locator("canvas").boundingBox())!;
   const zoom = box.height / 256;
   await page.touchscreen.tap(
@@ -849,7 +966,7 @@ test("スマホの丸アイコンと左右ボタンで1-10と2-1を選び、出�
   await page.close();
 });
 
-test("スマホで満杯でも旧セーブの魂を受け取り、売却後に敵素材を手動回収", async ({
+test("スマホで旧セーブの魂を受け取り、旧容量を超えて手動回収と売却", async ({
   browser,
 }) => {
   const page = await browser.newPage({
@@ -874,7 +991,7 @@ test("スマホで満杯でも旧セーブの魂を受け取り、売却後に�
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
   await expect.poll(async () => (await savedState(page)).souls.slime).toBe(1);
-  await tap("戦場");
+  await useControl(page, "戦場", "tap");
   const box = (await page.locator("canvas").boundingBox())!;
   const zoom = box.height / 256;
   const pickup = (y: number) =>
@@ -883,10 +1000,10 @@ test("スマホで満杯でも旧セーブの魂を受け取り、売却後に�
       box.y + (y * 32 + 16) * zoom,
     );
   await pickup(3);
-  await expect(page.getByRole("status")).toContainText("倉庫が満杯");
-  await tap("経営");
-  await tap("在庫");
-  await tap("倉庫素材を売却 ＋60 G");
+  await expect.poll(async () => (await savedState(page)).stock).toBe(31);
+  await useControl(page, "経営", "tap");
+  await useControl(page, "在庫", "tap");
+  await tap("倉庫素材を売却 ＋62 G");
   await tap("閉じる");
   await pickup(3);
   await pickup(5);
@@ -894,7 +1011,7 @@ test("スマホで満杯でも旧セーブの魂を受け取り、売却後に�
     () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
   );
   expect([saved.stock, saved.souls.slime, saved.drops.length]).toEqual([
-    1, 1, 0,
+    0, 1, 0,
   ]);
   await page.close();
 });
@@ -941,7 +1058,7 @@ test("スマホで空き地を含む栽培指定、種類切替、畑の表示�
       return sample.toDataURL();
     });
   const beforeMode = await bedImage();
-  await tap("栽培設定");
+  await useControl(page, "栽培設定", "tap");
   await tap("マッシュを選択");
   await tap("マップで栽培範囲を指定");
   await expect(page.locator(".crop-edit-map")).toBeVisible();
@@ -984,7 +1101,7 @@ test("スマホで空き地を含む栽培指定、種類切替、畑の表示�
   await page.touchscreen.tap(x(112), y(112));
   await expect.poll(bedImage).toBe(slimeImage);
   await page.screenshot({ path: testInfo.outputPath("crop-mode.png") });
-  await tap("範囲指定を終了");
+  await useControl(page, "範囲指定を終了", "tap");
   await expect(page.locator(".crop-edit-map")).toHaveCount(0);
   await expect(picker).toHaveCount(0);
   await page.close();
@@ -1048,15 +1165,15 @@ test("PCの農場で配置をプレビューし、資金不足を表示してか
       box.y + (row + 0.5) * 32 * zoom,
     );
   };
-  await button("建設").click();
-  await button("住宅 160 G").click();
+  await useControl(page, "建設", "click");
+  await useControl(page, "住宅 160 G", "click");
   await clickTile(2, 1);
   const build = page.getByRole("group", { name: "マップ建設" });
   await expect(build).toContainText("資金が不足しています");
   await expect(button("ここに建設")).toBeDisabled();
   await clickTile(2, 1);
   await expect(page.locator("header strong")).toHaveText("50 G");
-  await button("道路 10 G").click();
+  await useControl(page, "道路 10 G", "click");
   await clickTile(2, 1);
   await expect(build).toContainText("同じマスをもう一度押して建設");
   await clickTile(2, 2);
@@ -1065,13 +1182,13 @@ test("PCの農場で配置をプレビューし、資金不足を表示してか
   await clickTile(2, 1);
   await expect(page.locator("header strong")).toHaveText("40 G");
   await clickTile(2, 2);
-  await button("ここに建設").click();
+  await useControl(page, "ここに建設", "click");
   await expect(page.locator("header strong")).toHaveText("30 G");
-  await button("施設の管理").click();
+  await useControl(page, "施設の管理", "click");
   await clickTile(2, 1);
   await expect(build).toContainText("道路 Lv.1");
   await page.reload();
-  await button("建設").click();
+  await useControl(page, "建設", "click");
   await clickTile(2, 1);
   await expect(build).toContainText("道路 Lv.1");
 });
@@ -1134,18 +1251,18 @@ test("農場の施設強化と時代研究で外観が更新される", async ({
   await tap("建設");
   await tapFarmTile(page, 33);
   await tap("強化 160 G");
-  await tap("建設を終了");
+  await useControl(page, "建設を終了", "tap");
   await expect.poll(roof).not.toBe(village);
   const upgraded = await roof();
-  await tap("経営");
-  await tap("研究");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "研究", "tap");
   await tap("生命研究所へ");
   await tap(eraButton(0));
   await tap("閉じる");
   await expect.poll(roof).not.toBe(upgraded);
   const magic = await roof();
-  await tap("経営");
-  await tap("研究");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "研究", "tap");
   await tap("生命研究所へ");
   await tap(eraButton(1));
   await tap(eraButton(2));
@@ -1181,11 +1298,12 @@ test("離席ワーカーで収穫したモンスターと統計がスマホで�
   await page.goto("/");
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
-  await expect(page.locator(".report")).toContainText("図鑑に登録 スライム");
+  await expect(page.locator(".away-result")).toContainText("生産");
+  await exactButton(page, "離席リザルトを閉じる").tap();
   await expect(page.locator(".milestone-notice")).toHaveCount(0);
   for (let round = 0; round < 2; round++) {
-    await tap("経営");
-    await tap("図鑑");
+    await useControl(page, "経営", "tap");
+    await useControl(page, "図鑑", "tap");
     const entry = page.getByRole("article", { name: "スライム", exact: true });
     await expect(entry).toContainText("発見済み");
     await expect(entry.locator(".catalog-new")).toHaveCount(
@@ -1194,7 +1312,7 @@ test("離席ワーカーで収穫したモンスターと統計がスマホで�
     await entry.locator("summary").tap();
     await expect(entry.locator(".catalog-new")).toHaveCount(0);
     await expect(entry.getByText("生産 1 体", { exact: false })).toBeVisible();
-    await tap("統計");
+    await useControl(page, "統計", "tap");
     const totals = page.getByRole("region", { name: "累計の統計" });
     await expect(
       totals.getByText("生産", { exact: true }).locator(".."),
@@ -1246,8 +1364,8 @@ const savedState = (page: Page) =>
 
 for (const mobile of [false, true]) {
   const device = mobile ? "スマホ" : "PC";
-  for (const automatic of [true, false]) {
-    const mode = automatic ? "おまかせ" : "種まき・水やり・収穫";
+  {
+    const mode = "作業・回収";
     test(`${device}で${mode}をなぞり、離す前から通過した畑だけ作業する`, async ({
       browser,
     }) => {
@@ -1260,11 +1378,7 @@ for (const mobile of [false, true]) {
       await page.goto("/");
       const canvas = page.locator("#world canvas");
       await expect(canvas).toBeVisible();
-      const press = (name: string) => {
-        const button = page.getByRole("button", { name, exact: true });
-        return mobile ? button.tap() : button.click();
-      };
-      await press(automatic ? "おまかせ" : "種まき");
+      await useControl(page, "種まき", mobile ? "tap" : "click");
       const box = (await canvas.boundingBox())!;
       const zoom = box.height / 256;
       const center = (col: number, row: number) => ({
@@ -1278,14 +1392,14 @@ for (const mobile of [false, true]) {
       const beds = [center(3, 3), center(4, 3), center(4, 4), center(3, 4)];
       const input = await strokeInput(page, mobile);
       const route = [...beds, beds[0]];
-      if (mobile && automatic) {
+      if (mobile) {
         // An immediate pinch from a bed does not start work.
         await input.down(beds[0]);
         await input.touch("touchStart", [beds[0], beds[2]]);
         await input.touch("touchMove", [beds[1], beds[2]]);
         await input.up();
         expect((await savedState(page)).money).toBe("50");
-        await press("農場");
+        await useControl(page, "農場", "click");
       }
       await input.down(beds[0]);
       await input.move(beds[1]);
@@ -1294,36 +1408,29 @@ for (const mobile of [false, true]) {
       await input.move(beds[1]);
       await input.move(beds[0]);
       expect((await savedState(page)).money).toBe("47");
-      if (mobile && automatic) {
+      if (mobile) {
         // Switching to pinch keeps the three completed jobs and stops the stroke.
         await input.touch("touchStart", [beds[0], beds[2]]);
         await input.touch("touchMove", [beds[3], beds[2]]);
       }
       await input.up();
       expect((await savedState(page)).money).toBe("47");
-      if (mobile && automatic) await press("農場");
+      if (mobile) await useControl(page, "農場", "click");
       await input.sweep([beds[3]]);
       expect((await savedState(page)).money).toBe("46");
 
-      if (!automatic) await press("水やり");
       await input.sweep(route);
       expect(
         (await savedState(page)).plots.map(
           (plot: { stage: string }) => plot.stage,
         ),
       ).toEqual(Array(4).fill("wet"));
-      if (automatic) {
-        await input.sweep([beds[0]]);
-        await expect(page.getByRole("status")).toContainText("あと約");
-        await expect(page.getByRole("status")).toContainText("なぞって収穫", {
-          timeout: 10000,
-        });
-      } else {
-        await expect(page.getByRole("status")).toContainText("黄色い枠の仲間", {
-          timeout: 10000,
-        });
-        await press("収穫");
-      }
+      await input.sweep([beds[0]]);
+      await expect(page.getByRole("status")).toContainText("あと約");
+      await expect(page.getByRole("status")).toContainText("黄色い枠の仲間", {
+        timeout: 25000,
+      });
+      await useControl(page, "収穫", mobile ? "tap" : "click");
       await input.down(beds[0]);
       for (const bed of route.slice(1)) await input.move(bed);
       await expect(page.locator("header")).toContainText("軍団 4 体");
@@ -1338,7 +1445,7 @@ for (const mobile of [false, true]) {
     });
   }
 
-  test(`${device}で敵素材をなぞって回収し、満杯になった時点で止まる`, async ({
+  test(`${device}で敵素材をなぞって回収し、旧倉庫枠を超えて入庫する`, async ({
     browser,
   }) => {
     const page = await browser.newPage({
@@ -1372,7 +1479,7 @@ for (const mobile of [false, true]) {
       const button = page.getByRole("button", { name, exact: true });
       return mobile ? button.tap() : button.click();
     };
-    await press("戦場");
+    await useControl(page, "戦場", "click");
     const box = (await page.locator("#world canvas").boundingBox())!;
     const zoom = box.height / 256;
     const drop = (col: number, row: number) => ({
@@ -1383,25 +1490,18 @@ for (const mobile of [false, true]) {
     // A single fast move crosses the material between the two sampled points.
     await input.down(drop(13, 3));
     await input.move(drop(13, 5));
-    await expect(page.getByRole("status")).toContainText("倉庫が満杯");
+    await expect.poll(async () => (await savedState(page)).stock).toBe(31);
     let saved = await savedState(page);
-    expect([saved.stock, saved.souls.slime]).toEqual([30, 0]);
-    expect(saved.drops.map((item: { id: number }) => item.id)).toEqual(
-      game.drops.slice(0, 2).map((item) => item.id),
-    );
-    await input.up();
-
-    await press("経営");
-    await press("在庫");
-    await press("倉庫素材を売却 ＋60 G");
-    await press("閉じる");
-    await input.down(drop(13, 5));
-    await input.move(drop(12, 4));
-    saved = await savedState(page);
-    expect([saved.stock, saved.souls.slime, saved.drops.length]).toEqual([
-      2, 0, 0,
+    expect(saved.drops.map((item: { id: number }) => item.id)).toEqual([
+      game.drops[1].id,
     ]);
     await input.up();
+    await input.down(drop(12, 4));
+    await input.up();
+    saved = await savedState(page);
+    expect([saved.stock, saved.souls.slime, saved.drops.length]).toEqual([
+      32, 0, 0,
+    ]);
     await page.close();
   });
 }
@@ -1451,6 +1551,7 @@ for (const reducedMotion of [false, true]) {
       encode(game, Date.now()),
     );
     await page.goto("/");
+    await setMode(page, "1戦のみ");
     const canvas = page.locator("#world canvas");
     await expect(canvas).toBeVisible();
     const press = (name: string) => {
@@ -1458,21 +1559,21 @@ for (const reducedMotion of [false, true]) {
       return reducedMotion ? button.tap() : button.click();
     };
     if (!reducedMotion) {
-      await press("保存・案内");
-      await press("効果音 OFF");
+      await useControl(page, "保存・案内", "click");
       await expect(
         page.getByRole("button", { name: "効果音 ON" }),
       ).toHaveAttribute("aria-pressed", "true");
       await press("閉じる");
     }
-    await press("収穫");
+    await useControl(page, "農場", "click");
+    await useControl(page, "収穫", "click");
     const box = (await canvas.boundingBox())!;
     const zoom = box.height / 256;
     const x = box.x + (reducedMotion ? box.width / 2 - 16 * zoom : 112 * zoom);
     const y = box.y + 112 * zoom;
     if (reducedMotion) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y);
-    await press("戦場");
+    await useControl(page, "戦場", "click");
     const balance = page.locator("header strong");
     await expect(balance).toHaveText("55 G", { timeout: 16000 });
     await expect(page.locator(".gold-gain")).toHaveText("+5 G");
@@ -1484,13 +1585,8 @@ for (const reducedMotion of [false, true]) {
       page.evaluate(
         () => (window as unknown as { flights: Node[] }).flights.length,
       );
-    if (reducedMotion) {
-      expect(await coins()).toBe(0);
-      expect(await played()).toEqual([]);
-    } else {
-      expect(await coins()).toBe(1);
-      expect(await played()).toEqual(expect.arrayContaining([150, 205, 1047]));
-    }
+    expect(await coins()).toBe(reducedMotion ? 0 : 1);
+    expect(await played()).toEqual(expect.arrayContaining([150, 205, 1047]));
     await page.screenshot({ path: test.info().outputPath("gold-impact.png") });
     await expect(balance).toHaveText("75 G", { timeout: 20000 });
     await expect(
@@ -1498,7 +1594,7 @@ for (const reducedMotion of [false, true]) {
     ).toContainText("＋25 G");
     if (!reducedMotion) {
       expect(await played()).toEqual(expect.arrayContaining([523, 659, 784]));
-      await press("保存・案内");
+      await useControl(page, "保存・案内", "click");
       await press("効果音 ON");
       await expect(
         page.getByRole("button", { name: "効果音 OFF" }),
@@ -1521,6 +1617,7 @@ test("スマホで復帰設定を保存し、仲間の補充後に前のWaveを�
     wave: 2,
     gateHP: 0,
     result: "lost",
+    sortieMode: "single",
     preparing: true,
   });
   expect(command(game, { type: "hire", job: "farmer" })).toBe("");
@@ -1535,7 +1632,7 @@ test("スマホで復帰設定を保存し、仲間の補充後に前のWaveを�
   await page.goto("/");
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
   const open = async () => {
-    await btn("雇用 1/3").tap();
+    await useControl(page, "雇用 1/3", "tap");
     await expect(
       page.getByRole("heading", { name: "畑の管理人 1人" }),
     ).toBeVisible();
@@ -1552,14 +1649,14 @@ test("スマホで復帰設定を保存し、仲間の補充後に前のWaveを�
   await expect(action).toBeChecked();
   await action.uncheck();
   await page.getByLabel("再出撃に必要な仲間").selectOption("1");
-  await btn("閉じる").tap();
-  await btn("前のWave").tap();
-  await expect(page.getByLabel("出撃モード")).toHaveValue("repeat");
-  await btn("出撃開始").tap();
+  await useControl(page, "閉じる", "tap");
+  await useControl(page, "前のWave", "tap");
+  await expect(exactButton(page, "出撃モード")).toContainText("1戦のみ");
+  await useControl(page, "出撃開始", "tap");
   await expect(page.locator(".waveLabel")).toHaveText("Wave 1-1");
-  await btn("停止予約").tap();
+  await useControl(page, "停止予約", "tap");
   await expect(
-    page.getByText("停止予約中。戦闘終了後に停止します"),
+    page.getByText("戦闘終了後に停止", { exact: true }),
   ).toBeVisible();
   await expect(page.locator("footer")).toContainText("勝利", {
     timeout: 25000,
@@ -1586,13 +1683,13 @@ test("作物研究と畑の管理の達成を順に表示し、再雇用で達�
   const press = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   const milestone = page.locator(".milestone-notice");
-  await press("栽培設定");
+  await useControl(page, "栽培設定", "click");
   await press("マッシュを研究");
-  await press("マッシュの栽培を解放");
+  await useControl(page, "マッシュの栽培を解放", "click");
   await expect(milestone).toContainText("研究完了");
   await expect(milestone).toContainText("マッシュ");
   await press("閉じる");
-  await press("雇用 0/3");
+  await useControl(page, "雇用 0/3", "click");
   await press("畑の管理人を雇用");
   await expect(milestone).toContainText("自動化達成", { timeout: 10000 });
   await expect(milestone).toContainText("畑の管理を自動化");
@@ -1600,7 +1697,7 @@ test("作物研究と畑の管理の達成を順に表示し、再雇用で達�
     path: test.info().outputPath("automation-achieved.png"),
   });
   await page.reload();
-  await press("雇用 1/3");
+  await useControl(page, "雇用 1/3", "click");
   await press("畑の管理人を解雇");
   await press("畑の管理人を雇用");
   await expect(
@@ -1649,8 +1746,8 @@ test("希少種の初発見を表示し、図鑑を確認するまでNEWが残�
   await page.reload();
   const tap = (name: string) =>
     page.getByRole("button", { name, exact: true }).tap();
-  await tap("経営");
-  await tap("図鑑");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "図鑑", "tap");
   const card = page.getByRole("article", { name: "紅蓮鯉" });
   await expect(card.locator(".catalog-new")).toHaveText("NEW");
   await expect(
@@ -1691,8 +1788,8 @@ test("スマホで第3章を選び、大きな資金から継続軍団研究を�
   await tap("次のWave");
   await expect(page.locator(".waveLabel")).toHaveText("Wave 3-1");
   await expect(page.locator(".waveDots li")).toHaveCount(10);
-  await tap("経営");
-  await tap("研究");
+  await useControl(page, "経営", "tap");
+  await useControl(page, "研究", "tap");
   await tap("研究 4000 G");
   await tap("研究 48000 G");
   await expect(
@@ -1744,8 +1841,8 @@ for (const mobile of [false, true]) {
       const button = page.getByRole("button", { name, exact: true });
       return mobile ? button.tap() : button.click();
     };
-    await press("農場");
-    await press("収穫");
+    await useControl(page, "農場", "click");
+    await useControl(page, "収穫", "click");
     const canvas = page.locator("#world canvas");
     const drawInTransit = () =>
       canvas.evaluate((el, phone) => {
@@ -1807,14 +1904,14 @@ test("非常に先のWaveでも離席の候補を有限に表示し、通算番�
     encode(game, Date.now()),
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "保存・案内", exact: true }).click();
+  await useControl(page, "保存・案内", "click");
   const wave = page.getByLabel("離席中の戦闘");
   await expect(wave.locator("option")).toHaveCount(32);
   await page.getByLabel("攻略済みの通算Wave番号").fill("701");
   await page.getByRole("button", { name: "このWaveを離席中に周回" }).click();
   await expect(wave).toHaveValue("701");
   await page.reload();
-  await page.getByRole("button", { name: "保存・案内", exact: true }).click();
+  await useControl(page, "保存・案内", "click");
   await expect(wave).toHaveValue("701");
   await expect(wave.locator("option")).toHaveCount(33);
 });
@@ -1851,8 +1948,8 @@ for (const mobile of [false, true]) {
       return mobile ? button.tap() : button.click();
     };
     const open = async () => {
-      await press("経営");
-      await press("スキルツリー");
+      await useControl(page, "経営", "click");
+      await useControl(page, "スキルツリー", mobile ? "tap" : "click");
     };
     await open();
     const tree = page.getByRole("region", { name: "スキルツリー" });
@@ -1925,17 +2022,22 @@ for (const mobile of [false, true]) {
     ).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath("skill-tree-fit.png") });
     await press("スキルツリーを拡大");
-    await expect(page.getByRole("button", { name: "池を解放" })).toBeDisabled();
-    await expect(tools.locator("..")).toContainText(
-      "スライムの魂 所持 1 / 必要 1",
-    );
+    const method = mobile ? "tap" : "click";
+    const details = page.getByRole("region", { name: "選択した研究" });
+    await expect(details).toHaveCount(0);
+    await pickSkill(page, "池", method);
+    await expect(
+      details.getByRole("button", { name: "池を解放" }),
+    ).toBeDisabled();
+    await pickSkill(page, "農具の改良", method);
+    await expect(details).toContainText("スライムの魂 所持 1 / 必要 1");
     await press("農具の改良を解放");
-    const guard = page
-      .getByRole("heading", { name: "弾力のある体" })
-      .locator("..");
-    await expect(guard).toContainText("スライムの魂 所持 0 / 必要 3");
-    await expect(guard.getByRole("button")).toBeDisabled();
-    await press("生き物の里を解放");
+    await pickSkill(page, "弾力のある体", method);
+    await expect(details).toContainText("スライムの魂 所持 0 / 必要 3");
+    await expect(
+      details.getByRole("button", { name: "弾力のある体を解放" }),
+    ).toBeDisabled();
+    await useControl(page, "生き物の里を解放", method);
     const saved = await savedState(page);
     expect(saved.best).toBe(0);
     expect(saved.skills).toContain("farmTools");
@@ -1943,7 +2045,8 @@ for (const mobile of [false, true]) {
     expect(saved.advanced).toBe(true);
     await page.reload();
     await open();
-    await expect(tools.locator("..")).toContainText("解放済み");
+    await pickSkill(page, "農具の改良", method);
+    await expect(details).toContainText("解放済み");
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(mobile ? 360 : 1280);
@@ -1984,8 +2087,689 @@ test("スマホのドラッグ後に画面の高さが変わっても戦場側�
     await page.setViewportSize({ width: 390, height });
     await expect
       .poll(async () => (await canvas.boundingBox())?.height)
-      .toBe(box.height + height - 844);
+      .toBe(Math.min(height - 270, 540));
   }
   await expect.poll(image).toBe(battle);
   await page.close();
 });
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "スマホのミッション" : "PCのミッション", () => {
+    test.use({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    test("通常・特別報酬、ショップ購入・使用と再読み込み", async ({ page }) => {
+      const game = initial();
+      game.tutorial = "skip";
+      game.stats.produced.slime = 10;
+      game.best = 1;
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          if (!localStorage.getItem(key)) {
+            const save = JSON.parse(raw);
+            save.savedAt = Date.now();
+            localStorage.setItem(key, JSON.stringify(save));
+          }
+        },
+        encode(game, 0),
+      );
+      const activate = (button: ReturnType<Page["getByRole"]>) =>
+        mobile ? button.tap() : button.click();
+      await page.goto("/");
+      const entry = page.getByRole("button", {
+        name: /ミッション、未受取 3件/,
+      });
+      await activate(entry);
+      const dialog = page.getByRole("dialog", { name: "ミッション" });
+      await activate(
+        dialog.getByRole("button", { name: "最初の仲間の報酬を受取" }),
+      );
+      await expect(
+        dialog.getByText("通常（受取済み）", { exact: false }),
+      ).toHaveCount(1);
+      await expect(
+        dialog.getByText("特別（受取済み）", { exact: false }),
+      ).toHaveCount(1);
+      await activate(dialog.getByRole("button", { name: /実績/ }));
+      await expect(
+        dialog.getByRole("heading", { name: /芽スライムの群れ.*Lv1/ }),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("heading", { name: /門を守る軍団.*Lv0/ }),
+      ).toBeVisible();
+      await activate(dialog.getByRole("button", { name: "一括受取" }));
+      await expect(dialog.getByRole("status")).toHaveText(
+        "4件の報酬を受け取りました",
+      );
+      await activate(dialog.getByRole("button", { name: "芽吹きショップ" }));
+      const shop = page.getByRole("dialog", { name: "芽吹きショップ" });
+      await expect(shop.getByText("芽吹きメダル 6枚")).toBeVisible();
+      await activate(
+        shop.getByRole("button", { name: "豊穣の秘薬を購入 2枚" }),
+      );
+      await expect(shop.getByText("芽吹きメダル 4枚")).toBeVisible();
+      await activate(shop.getByRole("button", { name: "豊穣の秘薬を使用" }));
+      await activate(shop.getByRole("button", { name: "豊穣の秘薬を使用" }));
+      await expect(
+        shop.locator("section").filter({ hasText: "豊穣の秘薬" }),
+      ).toContainText(/残り 19分|残り 20分/);
+      const beforeReload = await page.evaluate(() => Date.now());
+      await page.clock.setFixedTime(beforeReload - 3_600_000);
+      await page.reload();
+      await activate(
+        page.getByRole("button", { name: "ミッション", exact: true }),
+      );
+      await expect(
+        dialog.getByText("通常（受取済み）", { exact: false }),
+      ).toHaveCount(2);
+      await expect(
+        dialog.getByRole("button", { name: "一括受取" }),
+      ).toBeDisabled();
+      await activate(dialog.getByRole("button", { name: "芽吹きショップ" }));
+      await expect(
+        shop.getByRole("button", { name: "豊穣の秘薬を使用" }),
+      ).toBeDisabled();
+      await expect(
+        shop.locator("section").filter({ hasText: "豊穣の秘薬" }),
+      ).toContainText("効果中");
+      await expect(
+        shop.locator("section").filter({ hasText: "豊穣の秘薬" }),
+      ).toContainText(/残り 19分|残り 20分/);
+      await page.clock.setFixedTime(beforeReload + 1_201_000);
+      await expect(
+        shop.locator("section").filter({ hasText: "豊穣の秘薬" }),
+      ).toContainText("効果なし");
+    });
+  });
+}
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "スマホのボスタップ" : "PCのボスタップ", () => {
+    test.use({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    test("カメラ操作では攻撃せず、敵タップと永続強化を保存する", async ({
+      page,
+    }) => {
+      const game = initial();
+      game.best = 9;
+      game.awayWave = 0;
+      game.money = "500";
+      game.tutorial = "skip";
+      command(game, { type: "wave", wave: 10 });
+      const boss = game.enemies.find((e) => e.enemy === "warden")!;
+      const id = Math.ceil(game.nextId / 5) * 5;
+      Object.assign(boss, { id, x: 12, y: 3.5, hp: 2, cool: 1000 });
+      game.nextId = id + 1;
+      game.enemies = [boss];
+      const ally = newAlly(game, "slime", 12, 3.5);
+      ally.cool = 1000;
+      game.units.push(ally);
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          if (!localStorage.getItem(key)) {
+            const save = JSON.parse(raw);
+            save.savedAt = Date.now();
+            localStorage.setItem(key, JSON.stringify(save));
+          }
+        },
+        encode(game, 0),
+      );
+      const activate = (button: ReturnType<Page["getByRole"]>) =>
+        mobile ? button.tap() : button.click();
+      const save = () =>
+        page.evaluate(
+          () => JSON.parse(localStorage.getItem("sprout-legion.save")!).state,
+        );
+      await page.goto("/");
+      await useControl(page, "戦場", mobile ? "tap" : "click");
+      const canvas = page.locator("canvas");
+      await canvas.scrollIntoViewIfNeeded();
+      const box = (await canvas.boundingBox())!;
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 2);
+      if (mobile) {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x, y }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [
+            { x, y },
+            { x: x + 45, y },
+          ],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: x - 20, y },
+            { x: x + 65, y },
+          ],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 70, y, { steps: 5 });
+        await page.mouse.up();
+      }
+      expect((await save()).stats.tapKills).toBe(0);
+      await useControl(page, "戦場", mobile ? "tap" : "click");
+      const position = { x: box.width / 2, y: box.height / 2 };
+      if (mobile) await canvas.tap({ position });
+      else await canvas.click({ position });
+      await expect.poll(async () => (await save()).stats.tapKills).toBe(1);
+      expect((await save()).best).toBe(10);
+
+      await activate(page.getByRole("button", { name: "経営", exact: true }));
+      await activate(
+        page.getByRole("button", { name: "永続強化", exact: true }),
+      );
+      const panel = page.getByRole("dialog", { name: "永続強化" });
+      await expect(panel.getByText("討伐の証 1 pt")).toBeVisible();
+      await activate(panel.getByRole("button", { name: "味方の最大HPを強化" }));
+      await expect(panel.getByText("討伐の証 0 pt")).toBeVisible();
+      await activate(panel.getByRole("button", { name: /タップ攻撃を研究/ }));
+      expect((await save()).renown).toMatchObject({
+        levels: { hp: 1 },
+        tapLevel: 1,
+      });
+      await page.reload();
+      await activate(page.getByRole("button", { name: "経営", exact: true }));
+      await activate(
+        page.getByRole("button", { name: "永続強化", exact: true }),
+      );
+      await expect(panel.getByText("討伐の証 0 pt")).toBeVisible();
+    });
+  });
+}
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "スマホの採掘所" : "PCの採掘所", () => {
+    test.use({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    test("建設直後の自動稼働、離席入金、採掘係の廃止", async ({ page }) => {
+      const game = housedGame();
+      game.tutorial = "skip";
+      game.best = 1;
+      game.awayWave = 0;
+      game.money = "100";
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          const current = localStorage.getItem(key);
+          const age = sessionStorage.getItem("mine-test-away");
+          if (!current || age) {
+            const save = JSON.parse(current ?? raw);
+            save.savedAt = Date.now() - Number(age ?? 0);
+            localStorage.setItem(key, JSON.stringify(save));
+            sessionStorage.removeItem("mine-test-away");
+          }
+        },
+        encode(game, 0),
+      );
+      const press = (name: string | RegExp) => {
+        const button = page.getByRole("button", { name, exact: true });
+        return mobile ? button.tap() : button.click();
+      };
+      const away = async (ms: number) => {
+        await page.evaluate(
+          (age) => sessionStorage.setItem("mine-test-away", String(age)),
+          ms,
+        );
+        await page.reload();
+      };
+      const openMines = async () => {
+        await useControl(page, "経営", "click");
+        await useControl(page, "採掘所", "click");
+      };
+      await page.goto("/");
+      await openMines();
+      await press("採掘所を建てる 32 G");
+      await tapFarmTile(page, 18, mobile);
+      await press("ここに建設");
+      await useControl(page, "建設を終了", "click");
+      await openMines();
+      const mine = page
+        .locator("section.economy-card")
+        .filter({ hasText: "採掘所 Lv.1" });
+      await expect(mine).toContainText("累計 0 G");
+      await expect(mine).toContainText("自動採掘中");
+      await expect(mine.getByRole("button", { name: "採掘開始" })).toHaveCount(
+        0,
+      );
+      await away(42000);
+      await expect(page.locator("header strong")).toHaveText("70 G");
+      await openMines();
+      await expect(mine).toContainText("累計 2 G");
+      await expect(mine).toContainText("自動採掘中");
+      await expect(page.getByRole("button", { name: /採掘係/ })).toHaveCount(0);
+      await away(42000);
+      await expect
+        .poll(async () => Number((await savedState(page)).stats.income.mining))
+        .toBe(4);
+    });
+  });
+}
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "スマホの物流" : "PCの物流", () => {
+    test.use({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    test("複数回収係と最低保管数を操作し、再読み込み後も維持する", async ({
+      page,
+    }) => {
+      const game = housedGame();
+      game.tutorial = "skip";
+      game.best = 1;
+      game.awayWave = 0;
+      game.advanced = true;
+      game.money = "1000";
+      game.studies = ["pond"];
+      expect(command(game, { type: "build", kind: "pond", tile: 18 })).toBe("");
+      game.money = "300";
+      game.stock = 50;
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          if (!localStorage.getItem(key)) {
+            const save = JSON.parse(raw);
+            save.savedAt = Date.now();
+            localStorage.setItem(key, JSON.stringify(save));
+          }
+        },
+        encode(game, 0),
+      );
+      const press = (name: string | RegExp) => {
+        const button = page.getByRole("button", { name, exact: true });
+        return mobile ? button.tap() : button.click();
+      };
+      await page.goto("/");
+      await useControl(page, "雇用 0/3", "click");
+      await press("回収係を雇用 40 G");
+      await press("回収係を雇用 48 G");
+      await expect(
+        page.getByRole("button", { name: "回収係 2を解雇" }),
+      ).toBeVisible();
+      await press("回収係 2を解雇");
+      await press("閉じる");
+      await useControl(page, "経営", "click");
+      const panel = page.getByRole("dialog");
+      await useControl(page, "在庫", "click");
+      await expect(panel).toContainText("倉庫 50（上限なし）");
+      const settings = panel
+        .locator(".facility")
+        .filter({ has: page.getByRole("heading", { name: /敵素材 50/ }) });
+      await settings
+        .getByRole("spinbutton", { name: "敵素材の最低保管数" })
+        .fill("35");
+      const save = settings.getByRole("button", { name: "保管数を保存" });
+      if (mobile) await save.tap();
+      else await save.click();
+      await press("敵素材の自動販売 OFF");
+      await expect(page.locator("header strong")).toHaveText("242 G");
+      await page.reload();
+      await useControl(page, "雇用 1/3", "click");
+      await expect(
+        page.getByRole("button", { name: "回収係を解雇", exact: true }),
+      ).toBeVisible();
+      await press("閉じる");
+      await useControl(page, "経営", "click");
+      await useControl(page, "在庫", "click");
+      await expect(panel).toContainText("倉庫 35（上限なし）");
+      await expect(
+        panel.getByRole("spinbutton", { name: "敵素材の最低保管数" }),
+      ).toHaveValue("35");
+      await useControl(page, "里", "click");
+      const detail = panel.getByText("素材配分の設定", { exact: true });
+      if (mobile) await detail.tap();
+      else await detail.click();
+      await panel.getByLabel("生産優先度").selectOption("low");
+      expect(
+        (await savedState(page)).sites.find(
+          (site: { kind: string }) => site.kind === "pond",
+        ).batch.priority,
+      ).toBe("low");
+    });
+  });
+}
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? "スマホの独立生産" : "PCの独立生産", () => {
+    test.use({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    test("建設とレシピ設定、加工品の離席入庫、専任NPC雇用", async ({
+      page,
+    }) => {
+      const game = housedGame();
+      game.best = 3;
+      game.awayWave = 0;
+      game.advanced = true;
+      game.lab.era = 3;
+      game.lab.scientist = true;
+      game.money = "300";
+      game.stock = 10;
+      game.feed = 60;
+      game.tutorial = "skip";
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          const current = localStorage.getItem(key);
+          const age = sessionStorage.getItem("factory-test-away");
+          if (!current || age) {
+            const save = JSON.parse(current ?? raw);
+            save.savedAt = Date.now() - Number(age ?? 0);
+            localStorage.setItem(key, JSON.stringify(save));
+            sessionStorage.removeItem("factory-test-away");
+          }
+        },
+        encode(game, 0),
+      );
+      const press = (name: string) => {
+        const button = page.getByRole("button", { name, exact: true });
+        return mobile ? button.tap() : button.click();
+      };
+      const open = async () => {
+        await useControl(page, "経営", "click");
+        await useControl(page, "生産施設", "click");
+      };
+      await page.goto("/");
+      await open();
+      await press("加工場を建てる 100 G");
+      await tapFarmTile(page, 18, mobile);
+      await press("ここに建設");
+      await useControl(page, "建設を終了", "click");
+      await open();
+      const factory = page.getByRole("region", { name: "加工場 マス 19" });
+      await factory.getByLabel("生産レシピ").selectOption("fluid");
+      await press("生産開始");
+      await expect(factory).toContainText("生産中");
+      await page.evaluate(() =>
+        sessionStorage.setItem("factory-test-away", "12000"),
+      );
+      await page.reload();
+      await expect.poll(async () => (await savedState(page)).lab.fluid).toBe(1);
+      await open();
+      await expect(factory.getByLabel("生産レシピ")).toHaveValue("fluid");
+      await press("専任NPCの雇用へ");
+      await press("加工係を雇用");
+      expect(
+        (await savedState(page)).workers.some(
+          (w: { job: string }) => w.job === "processor",
+        ),
+      ).toBe(true);
+    });
+
+    test("基礎加工を停止・切り替え、離席中に釣り具を自動入庫する", async ({
+      page,
+    }) => {
+      const game = housedGame();
+      Object.assign(game, {
+        best: 3,
+        awayWave: 0,
+        advanced: true,
+        money: "800",
+        stock: 6,
+        feed: 60,
+        tutorial: "skip",
+      });
+      expect(
+        command(game, { type: "build", kind: "processor", tile: 18 }),
+      ).toBe("");
+      game.studies.push("pier");
+      expect(command(game, { type: "build", kind: "pier", tile: 19 })).toBe("");
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          const age = sessionStorage.getItem("basic-processing-away");
+          const current = localStorage.getItem(key);
+          if (!current || age) {
+            const snapshot = JSON.parse(current ?? raw);
+            snapshot.savedAt = Date.now() - Number(age ?? 0);
+            localStorage.setItem(key, JSON.stringify(snapshot));
+            sessionStorage.removeItem("basic-processing-away");
+          }
+        },
+        encode(game, 0),
+      );
+      const use = (name: string) =>
+        useControl(page, name, mobile ? "tap" : "click");
+      const open = async () => {
+        await use("経営");
+        await use("生産施設");
+      };
+      const away = async () => {
+        await page.evaluate(() =>
+          sessionStorage.setItem("basic-processing-away", "13000"),
+        );
+        await page.reload();
+      };
+      await page.goto("/");
+      await use("経営");
+      await use("里");
+      await use("釣具1で釣る");
+      await expect(page.getByRole("alert")).toContainText("釣り具が足りません");
+      await use("加工へ");
+      const factory = page.getByRole("region", { name: "加工場 マス 19" });
+      await expect(factory).toContainText("完成品の保管枠待ち");
+      await expect(
+        factory.getByRole("button", { name: "生産開始" }),
+      ).toHaveCount(0);
+      await use("次回の生産を停止");
+      await factory.getByLabel("生産レシピ").selectOption("gear");
+      await expect(factory).toContainText("釣り具 1個（1秒・自動加工）");
+      await away();
+      expect((await savedState(page)).gear).toBe(0);
+      await open();
+      await use("再開");
+      await away();
+      await expect.poll(async () => (await savedState(page)).gear).toBe(6);
+      expect((await savedState(page)).stock).toBe(0);
+      expect((await savedState(page)).workers).toHaveLength(0);
+      await use("経営");
+      await use("里");
+      await use("釣具1で釣る");
+      expect((await savedState(page)).gear).toBe(5);
+    });
+  });
+}
+
+for (const mobile of [false, true]) {
+  test(`7.5-F ${mobile ? "スマホ" : "PC"}の施設作業・Waveとモード・音設定・離席結果`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      viewport: mobile
+        ? { width: 360, height: 800 }
+        : { width: 1440, height: 900 },
+      hasTouch: mobile,
+    });
+    const game = initial();
+    game.tutorial = "skip";
+    game.best = 2;
+    game.wave = 2;
+    game.sortieStopped = true;
+    expect(command(game, { type: "build", kind: "mine", tile: 21 })).toBe("");
+    await page.addInitScript(
+      (raw) => {
+        const key = "sprout-legion.save";
+        const age = Number(sessionStorage.getItem("test-away-75f") || 0);
+        if (!localStorage.getItem(key) || age) {
+          const save = JSON.parse(localStorage.getItem(key) || raw);
+          save.savedAt = Date.now() - age;
+          localStorage.setItem(key, JSON.stringify(save));
+          sessionStorage.removeItem("test-away-75f");
+        }
+      },
+      encode(game, 0),
+    );
+    await page.goto("/");
+    const press = (label: string) =>
+      useControl(page, label, mobile ? "tap" : "click");
+    await expect(page.locator("#world canvas")).toBeVisible();
+    await expect(page.locator(".away-result")).toHaveCount(0);
+    await press("出撃モード");
+    await page.getByRole("button", { name: /自動攻略 勝利すると/ }).click();
+    await press("前のWave");
+    await expect(exactButton(page, "出撃モード")).toContainText("自動攻略");
+    const saved = await savedState(page);
+    expect([saved.wave, saved.sortieMode, saved.sortieStopped]).toEqual([
+      1,
+      "advance",
+      true,
+    ]);
+
+    await press("作業");
+    expect((await savedState(page)).money).toBe(game.money);
+    await tapFarmTile(page, 21, mobile);
+    expect(
+      (await savedState(page)).sites.find(
+        (site: { tile: number }) => site.tile === 21,
+      )?.mine.cycle,
+    ).toBeTruthy();
+    await press("作業・回収モードを終了");
+    await tapFarmTile(page, 21, mobile);
+    await expect(
+      page.getByRole("dialog", { name: "経営パネル" }),
+    ).toContainText("採掘中");
+    await press("閉じる");
+    await press("保存・案内");
+    await press("効果音 ON");
+    await expect(exactButton(page, "効果音 OFF")).toBeVisible();
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pagehide"));
+      const key = "sprout-legion.save";
+      const data = JSON.parse(localStorage.getItem(key)!);
+      const mine = data.state.sites.find(
+        (site: { tile: number }) => site.tile === 21,
+      ).mine;
+      mine.cycle = { left: 200, duration: 200, gold: 2 };
+      localStorage.setItem(key, JSON.stringify(data));
+      sessionStorage.setItem("test-away-75f", "180000");
+    });
+    await page.reload();
+    const report = page.getByRole("dialog", { name: "おかえりなさい！" });
+    await expect(report).toContainText("離席時間 3分", { timeout: 20000 });
+    await expect(report).toContainText("+8 G");
+    await exactButton(page, "離席リザルトを閉じる").click();
+    await page.reload();
+    await expect(report).toHaveCount(0);
+    await press("保存・案内");
+    await expect(exactButton(page, "効果音 OFF")).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(mobile ? 360 : 1440);
+    await page.close();
+  });
+}
+
+for (const mobile of [false, true]) {
+  test(`7.5-F追加 ${mobile ? "スマホ" : "PC"}の詳細ヒント、作業モード、実績一覧`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      viewport: mobile
+        ? { width: 360, height: 800 }
+        : { width: 1280, height: 820 },
+      hasTouch: mobile,
+    });
+    await page.goto("/");
+    await expect(page.locator("#world canvas")).toBeVisible();
+    const build = exactButton(page, "建設");
+    await build.click();
+    const road = page.getByRole("button", { name: /^道路 / });
+    const tooltip = page.getByRole("tooltip");
+    if (mobile) {
+      await road.scrollIntoViewIfNeeded();
+      const box = (await road.boundingBox())!;
+      const input = await strokeInput(page, true);
+      await input.down({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      await expect(tooltip).toContainText("NPCの移動経路");
+      await input.up();
+      await expect(road).toHaveAttribute("aria-pressed", "false");
+      await expect(page.locator("header strong")).toHaveText("50 G");
+      await road.tap();
+      await tapFarmTile(page, 18, true);
+      await expect(exactButton(page, "ここに建設")).toBeEnabled();
+      const map = (await page.locator("#world canvas").boundingBox())!;
+      const z = map.height / 256;
+      await input.down({
+        x: map.x + map.width / 2 - 48 * z,
+        y: map.y + 80 * z,
+      });
+      await expect(tooltip).toContainText("配置先");
+      await input.up();
+      await expect(page.locator("header strong")).toHaveText("50 G");
+      await expect(exactButton(page, "ここに建設")).toBeEnabled();
+    } else {
+      await road.hover();
+      await expect(tooltip).toContainText("NPCの移動経路");
+    }
+    await exactButton(page, "建設モードを終了").click();
+    const work = exactButton(page, "作業");
+    const base = await work.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    await work.click();
+    await expect(work).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await work.evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).not.toBe(base);
+
+    if (mobile) {
+      const canvas = page.locator("#world canvas");
+      const box = (await canvas.boundingBox())!;
+      const z = box.height / 256;
+      const input = await strokeInput(page, true);
+      await input.down({
+        x: box.x + box.width / 2 - 16 * z,
+        y: box.y + 112 * z,
+      });
+      await expect(tooltip).toContainText("畑で仲間を育成");
+      await input.up();
+      await expect(page.locator("header strong")).toHaveText("50 G");
+      await tapFarmTile(page, 27, true);
+      await expect(page.locator("header strong")).toHaveText("49 G");
+    }
+
+    await exactButton(page, "ミッション").click();
+    const dialog = page.getByRole("dialog", { name: "ミッション" });
+    await dialog.getByRole("button", { name: "実績" }).click();
+    await expect(
+      dialog.getByRole("heading", { name: /芽スライムの群れ.*Lv0/ }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: /門を守る軍団.*Lv0/ }),
+    ).toBeVisible();
+    await dialog.getByText("全レベルの目標と報酬").first().click();
+    await expect(
+      dialog.getByText(/芽スライムの群れ Lv10 · 3,500体/),
+    ).toBeVisible();
+    await page.close();
+  });
+}

@@ -8,7 +8,7 @@ import {
 } from "../core/requirements";
 
 export type SupplyRoute = "battle" | "processing";
-export type Travel = (place: Exclude<SupplyRoute, "processing">) => void;
+export type Travel = (place: SupplyRoute) => void;
 
 const resources: Record<
   Resource,
@@ -29,24 +29,26 @@ const resources: Record<
   parts: {
     name: "部品",
     unit: "個",
-    source: "生命研究所の「加工」で敵素材から作る",
+    source: "加工場で敵素材から作る",
     route: "processing",
   },
   fluid: {
     name: "培養液",
     unit: "個",
-    source: "生命研究所の「加工」で敵素材から作る",
+    source: "加工場で敵素材から作る",
     route: "processing",
   },
   feed: {
     name: "餌",
     unit: "個",
-    source: "里の「餌・釣具の加工」で敵素材から作る",
+    source: "加工場で敵素材から自動生産する",
+    route: "processing",
   },
   gear: {
-    name: "釣具",
+    name: "釣り具",
     unit: "個",
-    source: "里の「餌・釣具の加工」で敵素材から作る",
+    source: "加工場で敵素材から自動生産する",
+    route: "processing",
   },
   slimeSoul: {
     name: "スライム魂",

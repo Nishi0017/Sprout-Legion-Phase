@@ -3,7 +3,14 @@ import { stepMs, type Species } from "../content/rules";
 import type { EnemyKind } from "../content/enemies";
 import type { State } from "./game";
 
-export const incomeKinds = ["bounty", "bonus", "sale"] as const;
+export const incomeKinds = [
+  "bounty",
+  "bonus",
+  "sale",
+  "refund",
+  "mining",
+  "mission",
+] as const;
 export const expenseKinds = [
   "seed",
   "hire",
@@ -32,6 +39,7 @@ export type Statistics = {
   automationReached: boolean;
   produced: Partial<Record<Species, number>>;
   kills: Partial<Record<Species, number>>;
+  tapKills: number;
   enemyKills: Partial<Record<EnemyKind, number>>;
   recent: Activity[];
 };
@@ -41,7 +49,14 @@ export const secondAt = (clock: number) => Math.floor((clock * stepMs) / 1000);
 export function statistics(startedAt: number | null = null): Statistics {
   return {
     startedAt,
-    income: { bounty: "0", bonus: "0", sale: "0" },
+    income: {
+      bounty: "0",
+      bonus: "0",
+      sale: "0",
+      refund: "0",
+      mission: "0",
+      mining: "0",
+    },
     expense: {
       seed: "0",
       hire: "0",
@@ -54,6 +69,7 @@ export function statistics(startedAt: number | null = null): Statistics {
     automationReached: false,
     produced: {},
     kills: {},
+    tapKills: 0,
     enemyKills: {},
     recent: [],
   };
@@ -80,7 +96,14 @@ export function funds(s: State, kind: FundKind, amount: GoldInput) {
   if (!value) return;
   const entry = current(s);
   const balance = goldValue(s.money);
-  if (kind === "bounty" || kind === "bonus" || kind === "sale") {
+  if (
+    kind === "bounty" ||
+    kind === "bonus" ||
+    kind === "sale" ||
+    kind === "refund" ||
+    kind === "mission" ||
+    kind === "mining"
+  ) {
     s.money = (balance + value).toString();
     s.stats.income[kind] = (goldValue(s.stats.income[kind]) + value).toString();
     entry.income = (goldValue(entry.income) + value).toString();
@@ -107,11 +130,13 @@ export function recordProduction(s: State, species: Species, amount = 1) {
 
 export function recordKill(
   s: State,
-  species: Species,
+  species: Species | undefined,
   enemy: EnemyKind = "sprig",
 ) {
-  discover(s, species, true);
-  s.stats.kills[species] = (s.stats.kills[species] ?? 0) + 1;
+  if (species) {
+    discover(s, species, true);
+    s.stats.kills[species] = (s.stats.kills[species] ?? 0) + 1;
+  } else s.stats.tapKills++;
   s.stats.enemyKills[enemy] = (s.stats.enemyKills[enemy] ?? 0) + 1;
   current(s).kills++;
 }

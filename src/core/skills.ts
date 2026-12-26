@@ -1,3 +1,5 @@
+import { freeIngredient } from "./allocation";
+import { preserveAllyWounds } from "./renown";
 import { enemies } from "../content/enemies";
 import { eras } from "../content/life";
 import { fighters, special } from "../content/rules";
@@ -46,7 +48,12 @@ export function skillBlock(s: State, id: SkillId) {
   const goal = skillGoals(s, id).find(({ count, need }) => count < need);
   if (goal) return `${goal.label} ${goal.count}/${goal.need}`;
   if (goldValue(s.money) < def.cost) return "研究資金が不足しています";
-  if (def.soul && s.souls[def.soul.species] < def.soul.count)
+  if (
+    def.soul &&
+    (def.soul.species === "slime"
+      ? freeIngredient(s, "slimeSoul")
+      : s.souls[def.soul.species]) < def.soul.count
+  )
     return fighters[def.soul.species].name + "の魂が不足しています";
   return "";
 }
@@ -60,10 +67,7 @@ export function unlockSkill(s: State, id: SkillId) {
   if (id === "mash" || id === "thorn") s.unlocked.push(id);
   else if (id === "village") s.advanced = true;
   else if (special(id)) s.studies.push(id);
-  else {
-    s.skills.push(id);
-    if (id === "slimeGuard")
-      for (const u of s.units) if (u.crop === "slime") u.hp += 3;
-  }
+  else if (id === "slimeGuard") preserveAllyWounds(s, () => s.skills.push(id));
+  else s.skills.push(id);
   return "";
 }

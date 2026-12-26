@@ -1,5 +1,6 @@
 import { economy, fieldCapacity, type Species } from "../content/rules";
-import { stockLimit } from "./estate";
+import { cartCapacity, type Cart } from "./estate";
+import { receiveMaterial } from "./materials";
 import type { State, Unit } from "./game";
 
 export type Position = { x: number; y: number };
@@ -27,20 +28,16 @@ export function groundMaterials(s: State) {
   return s.drops.reduce((count, item) => count + Number(item.soul === null), 0);
 }
 
-export function collectionFull(s: State) {
-  return s.stock + s.cart.load >= stockLimit(s);
-}
-
-export function collect(s: State, id: number, byCart = false) {
-  if (collectionFull(s)) return "倉庫が満杯です。素材を使うか売却してください";
+export function collect(s: State, id: number, cart?: Cart) {
+  if (cart && cart.load >= cartCapacity(s)) return "運搬容量が上限です";
   const index = s.drops.findIndex(
     (item) => item.id === id && item.expires > s.clock,
   );
   if (index < 0) return "回収物がありません";
   const [item] = s.drops.splice(index, 1);
   if (item.soul) s.souls[item.soul]++;
-  else if (byCart) s.cart.load++;
-  else s.stock++;
+  else if (cart) cart.load++;
+  else receiveMaterial(s, "stock", 1);
   return "";
 }
 

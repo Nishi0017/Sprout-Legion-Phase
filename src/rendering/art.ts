@@ -1,3 +1,4 @@
+import { isFactory } from "../content/factories";
 import { landscapeAge, landscapeTheme, terrain, type Theme } from "./landscape";
 import { buildings, economy, type Building } from "../content/rules";
 const palette: Record<string, string> = {
@@ -142,6 +143,31 @@ function paintBuilding(
     }
     if (level === 3) rect(x + 14, y + 14, 3, 3, theme.trim);
   }
+  if (isFactory(kind)) {
+    const color = {
+      altar: "#c3a0e4",
+      workshop: "#bf7245",
+      culture: "#68c5ac",
+      processor: "#829cb4",
+    }[kind];
+    rect(x + 3, y + 10, 26, 19, "#3b3344");
+    rect(x + 5, y + 9, 22, 17, color);
+    rect(x + 4, y + 10, 24, 3, theme.trim);
+    rect(x + 12, y + 17, 8, 10, "#3b3344");
+    for (let i = 0; i < level; i++)
+      rect(x + 7 + i * 7, y + 14, 3, 2, "#ffe4a0");
+  }
+  if (kind === "mine") {
+    rect(x + 2, y + 3, 28, 27, "#493f48");
+    rect(x + 5, y + 5, 22, 24, "#77717b");
+    rect(x + 9, y + 10, 14, 20, "#261e2a");
+    rect(x + 7, y + 8, 18, 4, "#be865b");
+    rect(x + 7, y + 10, 3, 17, "#976348");
+    rect(x + 22, y + 10, 3, 17, "#976348");
+    rect(x + 10, y + 26, 12, 2, "#9d9198");
+    rect(x + 13, y + 21, 6, 2, "#9d9198");
+    for (let i = 0; i < level; i++) rect(x + 5 + 5 * i, y + 5, 3, 2, "#ffcf69");
+  }
   if (kind === "ranch" || kind === "pond" || kind === "pier") {
     rect(x + 1, y + 1, 30, 30, theme.shadow);
     if (level > 1) rect(x + 2, y + 2, 28, 28, theme.trim);
@@ -261,6 +287,10 @@ export function artwork(scene: Phaser.Scene, s: State) {
     ranch: worker("g"),
     pond: worker("v"),
     pier: worker("w"),
+    altar: worker("v"),
+    workshop: worker("r"),
+    culture: worker("c"),
+    processor: worker("w"),
     boar: [
       "..kk...kk....",
       "..kbkkkbk....",
@@ -402,6 +432,7 @@ export function artwork(scene: Phaser.Scene, s: State) {
     leaves,
     mash,
     thorn,
+    collector: worker("g"),
     plant: worker("y"),
     water: worker("c"),
     harvest: worker("r"),

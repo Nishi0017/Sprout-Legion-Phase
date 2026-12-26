@@ -1,98 +1,178 @@
+import { transitMaterials } from "../core/estate";
+import { potionIds } from "../content/potions";
+import { boost } from "../core/potions";
 import { goldAmount, goldValue } from "../core/gold";
 import { recoveryWave } from "../core/recovery";
-import { command, nextBattle, tick, type State } from "../core/game";
+import { nextBattle, stableWave, tick, type State } from "../core/game";
+import { advanceResearch } from "../core/life";
 import { stepMs, waveDelay } from "../content/rules";
 import type { Save } from "./save";
 
+const maxAwayMs = 86_400_000;
+const realTicks = (savedAt: number, now: number) =>
+  Math.floor(Math.min(maxAwayMs, Math.max(0, now - savedAt)) / stepMs);
+
 export function elapsed(savedAt: number, now: number) {
-  return Math.floor(
-    Math.min(86400000, Math.max(0, now - savedAt)) / (stepMs * 2),
-  );
+  return Math.floor(realTicks(savedAt, now) / 2);
 }
-function materials(s: State) {
-  return s.stock + s.cart.load;
-}
-function losses(s: State) {
-  return s.fallen;
-}
-// Run only on an isolated snapshot. The caller commits the result before displaying it.
+
+const total = (values: Record<string, number>) =>
+  Object.values(values).reduce((sum, value) => sum + value, 0);
+
+// The caller commits the isolated snapshot before displaying any results.
 export function resume(save: Save, now: number) {
   const s = save.state;
-  const steps = elapsed(save.savedAt, now);
+  const awayMs = Math.max(0, now - save.savedAt);
+  const ticks = realTicks(save.savedAt, now);
+  const steps = Math.floor(ticks / 2);
   const discoveredBefore = s.stats.discovered.length;
-  const recovery = recoveryWave(s);
   const requested =
-    s.awayWave === -1
-      ? (recovery <= s.best ? recovery : 0) || s.lastCleared || s.best
-      : s.awayWave;
-  const wave = s.sortieStopped
-    ? s.result === "fight" && requested === s.wave
-      ? s.wave
-      : 0
-    : s.result === "lost" || s.preparing
-      ? requested === recovery
-        ? recovery
-        : 0
-      : requested;
-  const money = goldValue(s.money),
-    stock = materials(s),
-    dead = losses(s);
-  const previous = {
-    wave: s.wave,
-    result: s.result,
-    gateHP: s.gateHP,
-    enemies: s.enemies,
-    restart: s.restart,
-    preparing: s.preparing,
-    sortieStopped: s.sortieStopped,
+    s.awayWave === -1 ? stableWave(s) || s.lastCleared || s.best : s.awayWave;
+  const eligible =
+    s.sortieStopped || (s.preparing && s.result !== "lost")
+      ? 0
+      : Math.min(requested, s.best);
+  const recovery = recoveryWave(s);
+  let wave =
+    s.result === "lost" && eligible
+      ? Math.min(eligible, recovery || Math.max(1, s.wave - 1))
+      : eligible;
+  const startWave = wave;
+  const before = {
+    gold: goldValue(s.money),
+    stock: s.stock + transitMaterials(s),
+    losses: s.fallen,
+    produced: total(s.stats.produced),
+    kills: total(s.stats.kills) + s.stats.tapKills,
+    souls: { ...s.souls },
+    points: s.lab.points,
+    mining: goldValue(s.stats.income.mining),
+    refundGold: goldValue(s.stats.income.refund),
+    refundOverflow: s.refundOverflow,
+    discarded: s.discardedMaterials,
   };
-  const switched =
-    wave > 0 && s.result !== "lost" && wave !== s.wave && steps > 0;
+  const suspended =
+    s.result === "fight" && wave > 0 && wave !== s.wave && steps > 0
+      ? {
+          wave: s.wave,
+          lastDefeatedWave: s.lastDefeatedWave,
+          result: s.result,
+          gateHP: s.gateHP,
+          enemies: s.enemies,
+          restart: s.restart,
+          preparing: s.preparing,
+          legacyBattle: s.legacyBattle,
+          automaticBattle: s.automaticBattle,
+          tappedBattle: s.tappedBattle,
+          battleBountyExtra: s.battleBountyExtra,
+        }
+      : undefined;
   const mode = s.sortieMode;
-  const previousBattleRules = s.legacyBattle;
-  if (wave && steps && !s.sortieStopped) s.sortieMode = "repeat";
-  if (switched) {
+  const wasLost = s.result === "lost";
+  if (wave && steps && (mode !== "single" || suspended || s.result !== "fight"))
+    s.sortieMode = "repeat";
+  if (suspended) {
     delete s.legacyBattle;
+    delete s.automaticBattle;
+    delete s.tappedBattle;
     s.enemies = [];
+    s.battleBountyExtra = "0";
     s.wave = wave;
     s.result = "idle";
     s.restart = 0;
   }
-  for (let i = 0; i < steps; i++) {
-    if (
-      wave &&
-      !s.sortieStopped &&
-      !s.restart &&
-      s.result !== "fight" &&
-      s.result !== "lost" &&
-      s.units.some((u) => u.ranch === undefined)
-    ) {
-      command(s, { type: "wave", wave });
-    }
-    const idle =
-      !wave ||
-      (s.result !== "fight" &&
-        (s.sortieStopped ||
-          (s.result === "lost" ? recoveryWave(s) !== wave : !s.restart)));
-    tick(s, idle, undefined, wave);
-  }
-  if (switched) {
-    Object.assign(s, previous);
-    if (previousBattleRules) s.legacyBattle = previousBattleRules;
-  }
 
-  if (previous.result !== "lost" || s.result === "lost") s.sortieMode = mode;
-  if (steps && wave && !switched && s.result === "won")
+  let fundsPaused = false;
+  let wins = 0,
+    defeats = 0;
+  const visited = new Set<number>();
+  if (steps && wave && s.result === "fight") visited.add(s.wave);
+  for (let i = 0; i < steps; i++) {
+    const fighting = s.result === "fight";
+    if (wave && !fighting && !s.sortieStopped) {
+      if (s.result === "lost") wave = Math.min(wave, recoveryWave(s) || wave);
+      if (!s.restart) s.restart = s.result === "lost" ? waveDelay : 1;
+    }
+    // Each simulation step covers two real ticks. Research keeps its own
+    // one-fifth rate at both samples, including a boundary between them.
+    const at = save.savedAt + i * 2 * stepMs;
+    const researchBonus =
+      boost(s.shop, "wisdom", at) + boost(s.shop, "wisdom", at + stepMs);
+    tick(s, !wave || s.sortieStopped, undefined, wave, at, researchBonus);
+    if (wave && !fighting && s.result === "fight") visited.add(s.wave);
+    if (fighting && s.result === "won") wins++;
+    if (fighting && s.result === "lost") defeats++;
+    if (!fundsPaused)
+      fundsPaused = s.workers.some((w) => w.blocked === "離席中の資金温存");
+  }
+  if (ticks % 2) {
+    const at = save.savedAt + steps * 2 * stepMs;
+    advanceResearch(s, 1, boost(s.shop, "wisdom", at));
+  }
+  const boosts = potionIds.filter(
+    (id) =>
+      (id === "wisdom" ? ticks : steps) > 0 && boost(s.shop, id, save.savedAt),
+  );
+  const finalWave = wave;
+  const waitingForAllies = Boolean(steps && wave && s.result === "lost");
+  if (suspended) Object.assign(s, suspended);
+  if (suspended || (!wasLost && finalWave === startWave) || !visited.size)
+    s.sortieMode = mode;
+  if (steps && wave && !suspended && s.result === "won")
     s.restart = nextBattle(s) ? waveDelay : 0;
+
   save.savedAt = Math.max(save.savedAt, now);
+  const souls = Object.fromEntries(
+    Object.entries(s.souls)
+      .map(
+        ([kind, count]) =>
+          [kind, count - before.souls[kind as keyof State["souls"]]] as const,
+      )
+      .filter(([, count]) => count > 0),
+  ) as Partial<State["souls"]>;
   return {
     save,
+    awayMs,
+    capped: awayMs > maxAwayMs,
+    wins,
+    defeats,
     steps,
+    boosts,
     discoveries: s.stats.discovered.slice(discoveredBefore),
-    wave,
-    switched,
-    gold: goldAmount(goldValue(s.money) - money),
-    materials: materials(s) - stock,
-    losses: losses(s) - dead,
+    wave: startWave,
+    finalWave,
+    waves: [...visited],
+    switched: !!suspended,
+    gold: goldAmount(goldValue(s.money) - before.gold),
+    materials: s.stock + transitMaterials(s) - before.stock,
+    losses: s.fallen - before.losses,
+    produced: total(s.stats.produced) - before.produced,
+    kills: total(s.stats.kills) + s.stats.tapKills - before.kills,
+    souls,
+    points: s.lab.points - before.points,
+    mining: goldAmount(goldValue(s.stats.income.mining) - before.mining),
+    refundGold: goldAmount(
+      goldValue(s.stats.income.refund) - before.refundGold,
+    ),
+    refundOverflow: s.refundOverflow - before.refundOverflow,
+    discarded: s.discardedMaterials - before.discarded,
+    fundsPaused,
+    waitingForAllies,
+    shortages: steps
+      ? [
+          ...new Set(
+            s.workers
+              .map((w) => w.blocked)
+              .filter((reason) => reason && reason !== "離席中の資金温存"),
+          ),
+        ]
+      : [],
+    reason: s.sortieStopped
+      ? "出撃停止中"
+      : !eligible
+        ? s.best
+          ? "農場のみの設定"
+          : "攻略済みWaveなし"
+        : "",
   };
 }

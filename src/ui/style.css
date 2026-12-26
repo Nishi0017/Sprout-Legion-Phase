@@ -1273,3 +1273,744 @@ button:focus-visible {
   min-height: 44px;
   padding: 4px 10px;
 }
+
+/* Farm control board */
+.game-shell {
+  --cream: #fcf6e9;
+  --paper: #f3e8d1;
+  --wood: #e5c9a1;
+  --line: #b8a17d;
+  --ink: #3d3022;
+  --muted: #695a45;
+  --leaf: #456b35;
+  --soft-leaf: #dce9c9;
+  --rust: #973f29;
+  width: min(1440px, 100%);
+  padding: 10px clamp(8px, 1.4vw, 20px) max(8px, env(safe-area-inset-bottom));
+  margin: auto;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink);
+}
+body {
+  margin: 0;
+  background: #eeeadb;
+  background-image: repeating-linear-gradient(
+    97deg,
+    #fff3 0 1px,
+    transparent 2px 95px
+  );
+}
+.game-shell :is(small, p) {
+  color: var(--muted);
+}
+.game-shell button {
+  background: var(--wood);
+  color: var(--ink);
+  box-shadow: none;
+  border: 1px solid #ae8f61;
+  white-space: normal;
+}
+.game-shell button:enabled:hover {
+  outline: 2px solid var(--leaf);
+  outline-offset: -2px;
+}
+.game-shell :is(button, select, input, summary):focus-visible {
+  outline: 3px solid #376633;
+  outline-offset: 1px;
+}
+.game-shell button[aria-pressed="true"] {
+  background: var(--soft-leaf);
+  color: #294920;
+  border-color: #5e804a;
+}
+.game-shell .hud {
+  height: auto;
+  min-height: 54px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--cream);
+  text-align: center;
+}
+.hud strong {
+  color: #815017;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.net-income {
+  color: var(--leaf);
+}
+.net-income[data-negative="true"] {
+  color: var(--rust);
+}
+.game-shell .game-layout {
+  flex: 1;
+  display: grid;
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.play-area {
+  min-width: 0;
+}
+.play-area article {
+  isolation: isolate;
+  border: 1px solid #6d8657;
+  border-radius: 12px;
+  overflow: clip;
+}
+.play-area article[data-mode] {
+  outline: 2px solid #ece3a9;
+  outline-offset: -4px;
+}
+.play-area #world {
+  height: clamp(260px, calc(100dvh - 285px), 780px);
+  border-radius: 0;
+  background: #a3bb80;
+}
+.game-shell .play-area .map-controls {
+  position: absolute;
+  z-index: 2;
+  inset: 7px auto auto 7px;
+  padding: 0;
+  background: none;
+  max-width: calc(100% - 14px);
+}
+.game-shell .map-controls nav {
+  position: relative;
+  top: auto;
+  left: auto;
+  flex-wrap: wrap;
+}
+.game-shell .map-controls button {
+  background: var(--cream);
+  padding-inline: 10px;
+}
+.map-menu,
+.mode-popover {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--cream);
+  box-shadow: 0 4px 12px #4a382538;
+}
+.map-menu {
+  top: calc(100% + 5px);
+  left: 0;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 32px));
+}
+.game-shell .main-menu {
+  position: sticky;
+  z-index: 4;
+  bottom: env(safe-area-inset-bottom, 0px);
+  inset-inline: auto;
+  top: auto;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.main-menu button {
+  position: relative;
+  padding-inline: 2px;
+}
+.game-shell .game-guide {
+  min-height: 39px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+}
+.game-shell .game-guide .skip {
+  font-size: 12px;
+}
+.game-shell .suggest {
+  outline: 3px solid #896110;
+  outline-offset: -3px;
+}
+.game-shell .battle-console {
+  display: block;
+  position: relative;
+  margin-top: 5px;
+}
+.game-shell .battle-console section {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  gap: 5px;
+  padding: 5px;
+}
+.game-shell .battle-console h2 {
+  font-size: 13px;
+}
+.battle-console section > button {
+  flex: 1 1 auto;
+}
+.game-shell .battle-console .start-sortie {
+  color: white;
+  background: var(--leaf);
+}
+.game-shell .battle-console .stop-sortie {
+  color: white;
+  background: var(--rust);
+}
+.game-shell .wave-countdown {
+  order: 2;
+  color: var(--leaf);
+  margin: 0;
+}
+.sortie-status {
+  flex-basis: 100%;
+  text-align: right;
+  order: 2;
+}
+.game-shell .waveTrack {
+  flex: 0 1 auto;
+  width: auto;
+  gap: 2px;
+}
+.game-shell .waveTrack button {
+  height: 44px;
+  min-width: 44px;
+  padding: 0;
+}
+.game-shell .waveProgress {
+  min-width: 61px;
+}
+.game-shell .waveDots {
+  gap: 2px;
+}
+.game-shell .waveDots li {
+  width: 4px;
+  height: 4px;
+  background: #baab8b;
+}
+.game-shell .waveDots .bossDot,
+.game-shell .waveDots [aria-current] {
+  width: 7px;
+  height: 7px;
+}
+.game-shell .waveDots [aria-current],
+.game-shell .waveDots [data-cleared="true"] {
+  background: var(--leaf);
+}
+.mode-popover {
+  right: 5px;
+  bottom: calc(100% + 4px);
+  flex-direction: column;
+  width: min(320px, calc(100% - 10px));
+}
+.mode-popover > button {
+  display: grid;
+  min-height: 48px;
+  height: auto;
+  padding: 4px 9px;
+  text-align: left;
+}
+.mode-popover .panel-heading button {
+  flex: 0 0 44px;
+}
+.side-panel,
+.game-shell .away-result {
+  color: var(--ink);
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  height: min(calc(100dvh - 147px), 900px);
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+}
+.panel-heading {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 9px 4px 14px;
+}
+.side-panel .panel-heading {
+  border-bottom: 1px solid #ddcfb6;
+}
+.panel-heading h2 {
+  width: auto;
+  font-size: 21px;
+  margin: 0;
+}
+.game-shell .cross {
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 24px;
+  line-height: 1;
+  background-color: var(--cream);
+}
+.side-panel .panelContent {
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+}
+.side-panel .panelContent > h2 {
+  margin-bottom: 8px;
+}
+.side-panel .panel-message:not(:empty) {
+  background: #f7dec9;
+  padding: 8px;
+  color: var(--rust);
+  font-size: 13px;
+}
+.management-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.management-grid button {
+  height: auto;
+  min-height: 53px;
+  padding: 8px 4px;
+}
+.side-panel
+  :is(section, .economy-card, .facility, .method, .lesson, .skill-node) {
+  background-color: var(--paper);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.side-panel :is(h2, h3, h4, li, label, summary, dt, dd, output) {
+  color: inherit;
+}
+.side-panel :is(select, input) {
+  max-width: 100%;
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-height: 36px;
+}
+.side-panel .skill-scroll {
+  height: clamp(205px, 48dvh, 480px);
+  background: #eceddb;
+}
+.side-panel .skill-edge {
+  stroke: #968b73;
+}
+.side-panel .skill-edge[data-ready="true"] {
+  stroke: #577a43;
+}
+.side-panel .skill-node[data-state="known"],
+.side-panel .skill-node[data-state="ready"] {
+  background-color: var(--soft-leaf);
+}
+.side-panel .skill-node :is([data-ready="true"], .skill-complete) {
+  color: #355623;
+}
+.side-panel .skill-node[data-state="locked"] {
+  background-color: #e7dfd0;
+}
+.game-shell .construction-toolbar,
+.game-shell .crop-edit-toolbar {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
+.game-shell .construction-problem,
+.game-shell .area-attack-warning {
+  color: var(--rust);
+}
+.game-shell .boss-health {
+  color: var(--rust);
+}
+.game-shell .battle-reward {
+  background: var(--cream);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.game-shell .battle-reward :is(b, dd, span) {
+  color: #6e4518;
+}
+.game-shell .away-result {
+  width: min(510px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 8px 14px 14px;
+  overflow: auto;
+}
+.away-result::backdrop {
+  background: #30281888;
+}
+.away-result > p,
+.away-result details p {
+  text-align: left;
+  margin: 6px 0;
+}
+.result-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.result-grid div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  background: var(--paper);
+  padding: 8px;
+  border-radius: 6px;
+}
+.result-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.result-grid .result-gold {
+  grid-column: span 2;
+  padding: 12px;
+  background: var(--soft-leaf);
+}
+.result-gold dd {
+  color: #355623;
+  font-size: 22px;
+}
+@media (min-width: 801px) {
+  .game-shell .game-layout.has-panel {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 32%);
+  }
+  .game-shell .has-panel:has(.research-panel) {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 44%);
+  }
+}
+@media (max-width: 800px) {
+  .game-shell {
+    gap: 5px;
+  }
+  .game-shell .hud {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    min-height: 64px;
+    padding: 5px;
+  }
+  .hud > :nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+  .hud > :nth-child(n + 3) {
+    grid-column: span 2;
+  }
+  .play-area #world {
+    height: clamp(227px, calc(100dvh - 270px), 540px);
+  }
+  .game-shell .side-panel {
+    height: auto;
+    max-height: min(44dvh, 390px);
+  }
+  .game-shell .side-panel:not(.quick-panel) {
+    position: fixed;
+    z-index: 5;
+    inset: max(4px, env(safe-area-inset-top)) 4px
+      max(4px, env(safe-area-inset-bottom));
+    max-height: none;
+  }
+  .game-shell .battle-console button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .main-menu button {
+    font-size: clamp(11px, 3.3vw, 15px);
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-shell {
+    display: flex;
+  }
+  .play-area #world,
+  .game-shell .has-panel .play-area #world {
+    height: clamp(170px, calc(100dvh - 150px), 350px);
+  }
+}
+@media (max-width: 365px) {
+  .game-shell .waveTrack button {
+    min-width: 44px;
+  }
+  .game-shell .waveProgress {
+    min-width: 54px;
+  }
+  .result-grid div {
+    font-size: 12px;
+    padding: 6px;
+  }
+}
+.game-shell .catalog-grid {
+  display: grid;
+  gap: 7px;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.catalog-grid > article {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 6px;
+}
+.catalog-grid > article:has(details[open]) {
+  grid-column: 1 / -1;
+}
+.catalog-grid .catalog-card summary {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  text-align: center;
+}
+.catalog-grid .catalog-card:not(:has(details[open])) .catalog-state {
+  font-size: 11px;
+}
+.catalog-grid .catalog-hidden {
+  align-content: center;
+  justify-content: center;
+  grid-template-columns: 1fr;
+  text-align: center;
+}
+.game-shell .catalog-card summary img {
+  width: 44px;
+  height: 44px;
+}
+.game-shell .skill-detail {
+  padding: 7px;
+  background: var(--paper);
+  font-size: 13px;
+}
+.skill-detail small {
+  display: block;
+}
+.side-panel .skill-pick {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 3px;
+  min-height: 40px;
+  height: auto;
+}
+.game-shell .crop-edit-toolbar > .cross {
+  grid-area: 1 / 3;
+  align-self: start;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-shell .game-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .game-shell .game-layout.has-panel {
+    grid-template-columns: minmax(0, 1fr) minmax(255px, 36%);
+  }
+}
+.game-shell .waveLabel {
+  color: var(--ink);
+}
+.game-shell .battle-console .area-attack-warning {
+  color: var(--rust);
+}
+@media (max-width: 800px) {
+  .game-shell .main-menu {
+    z-index: 6;
+  }
+  .game-shell .side-panel:not(.quick-panel) {
+    inset-block-end: calc(63px + env(safe-area-inset-bottom, 0px));
+  }
+  .game-shell:has(.side-panel:not(.quick-panel)) .main-menu {
+    position: fixed;
+    inset-inline: 8px;
+  }
+}
+.game-shell .hud strong {
+  width: auto;
+  text-align: center;
+}
+.side-panel {
+  align-items: stretch;
+  gap: 0;
+}
+.game-shell .battle-console section {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+}
+.battle-console
+  section
+  > :is(
+    h2,
+    .boss-health,
+    .area-attack-warning,
+    .wave-countdown,
+    .sortie-status
+  ) {
+  grid-column: 1 / -1;
+}
+.battle-console section > .area-attack-warning {
+  margin: 0;
+}
+@media (max-width: 800px) {
+  .game-shell .main-menu {
+    position: sticky;
+  }
+  .game-shell .game-layout.has-panel:has(.quick-panel) .play-area #world {
+    height: clamp(150px, calc(100dvh - 600px), 300px);
+  }
+  .game-shell .side-panel.quick-panel {
+    max-height: 36dvh;
+  }
+  .game-shell .main-menu button {
+    font-size: clamp(11px, 2.9vw, 15px);
+  }
+}
+.game-shell
+  :is(.construction-palette, .economy-navigation, .construction-buttons)
+  button {
+  min-height: 44px;
+  height: auto;
+}
+.game-shell .main-menu .catalog-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  background: var(--rust);
+}
+.game-shell
+  :is(
+    .records-heading span,
+    .catalog-state,
+    .catalog-metrics dt,
+    .skill-node li
+  ) {
+  color: var(--muted);
+}
+.game-shell .requirement dd strong {
+  color: var(--rust);
+}
+.game-shell .catalog-new {
+  color: var(--rust);
+}
+.game-shell .catalog-progress {
+  accent-color: var(--leaf);
+}
+.game-shell .milestone-notice {
+  color: var(--ink);
+  background: var(--cream);
+  border-color: var(--line);
+}
+.game-shell .milestone-notice[data-kind="rare"] {
+  background: #ffe9bd;
+}
+.game-shell .milestone-caption,
+.game-shell .milestone-notice[data-kind="rare"] .milestone-caption {
+  color: #426233;
+}
+.game-shell .milestone-icon {
+  color: #426233;
+  background: var(--soft-leaf);
+}
+.game-shell .side-panel .row {
+  border-color: var(--line);
+}
+.game-shell .shade {
+  z-index: 8;
+}
+.game-shell .shade .panel {
+  background: var(--cream);
+  color: var(--ink);
+}
+.game-shell .shade .panel h2 {
+  color: var(--ink);
+}
+
+.game-shell .map-controls button[aria-pressed="true"] {
+  background: #35604a;
+  color: #fff9eb;
+  border-color: #233e31;
+}
+.main-menu .menu-icon {
+  display: block;
+  font-size: 17px;
+  line-height: 1;
+  margin-bottom: 3px;
+}
+.game-shell .mission-receive {
+  white-space: nowrap;
+  min-width: max-content;
+  min-height: 44px;
+  height: auto;
+  padding: 6px 12px;
+}
+.game-shell .mission-card h3,
+.game-shell .mission-card p,
+.game-shell .mission-card details,
+.game-shell .mission-rewards {
+  flex-basis: 100%;
+  margin-block: 4px;
+  min-width: 0;
+}
+.game-shell .mission-rewards {
+  padding-inline-start: 1.3em;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.game-shell .economy-navigation button small {
+  display: block;
+  white-space: nowrap;
+}
+.game-shell .waveDots [data-frontier="true"] {
+  background: #ffe18a;
+  box-shadow: inset 0 0 0 1px #805b2f;
+}
+.game-shell .waveDots [data-frontier="false"][data-cleared="false"] {
+  background: #a8a79d;
+}
+.game-shell .waveDots [aria-current="step"] {
+  outline: 1px solid #42301c;
+  outline-offset: 2px;
+}
+.game-shell .skill-node .skill-pick > span {
+  display: block;
+  font-size: 22px;
+}
+.game-shell .skill-node .skill-pick {
+  text-align: center;
+}
+.game-shell .skill-detail {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid #c8b89c;
+  border-radius: 8px;
+}
+.game-shell .skill-detail :is(h4, p, ul) {
+  margin-block: 4px;
+}
+.game-shell .skill-detail :is([data-ready="true"], .skill-complete) {
+  color: #366044;
+}
+.game-shell .info-tooltip {
+  position: fixed;
+  z-index: 15;
+  color: #fff8e8;
+  background: #342b21;
+  border: 1px solid #e1ba7d;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 0.83rem;
+  line-height: 1.55;
+  box-shadow: 0 3px 10px #0004;
+  white-space: normal;
+  pointer-events: none;
+}

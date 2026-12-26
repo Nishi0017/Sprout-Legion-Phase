@@ -132,7 +132,7 @@ export function SavePanel({
             value={s.awayWave}
             onChange={(e) => select(Number(e.target.value))}
           >
-            <option value={-1}>最後の攻略済みWave</option>
+            <option value={-1}>安定Waveを自動選択</option>
             <option value={0}>農場のみ</option>
             {[...availableWaves]
               .sort((a, b) => a - b)
@@ -162,7 +162,7 @@ export function SavePanel({
           </>
         )}
         <small>
-          最大24時間の50％を反映。敗北後は復帰設定と離席中のWaveが一致する場合に再出撃します。
+          最大24時間を反映。生産・戦闘・物流は50％、研究は20％。自動選択は自動戦闘で3連勝した攻略済みWaveを優先し、敗北後は低いWaveへ移ります。
         </small>
         <SoundButton />
       </div>

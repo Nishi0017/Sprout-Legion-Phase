@@ -1,9 +1,18 @@
+import { collectorHelp, jobHelp } from "../content/help";
+import { factoryKinds } from "../content/factories";
+import { factoryWorkerUnlocked } from "../core/factories";
 import { Automation } from "./Automation";
 import { guidance } from "../core/tutorial";
-import { beds, buildCost, residents } from "../core/estate";
+import {
+  activeCarts,
+  beds,
+  buildCost,
+  collectorCost,
+  residents,
+} from "../core/estate";
 import { useState } from "react";
-import { special, crops, economy, type Crop } from "../content/rules";
-import { hireCost, jobName } from "../core/workers";
+import { crops, type Crop } from "../content/rules";
+import { facilityJob, hireCost, jobName } from "../core/workers";
 import { displayGold } from "../core/gold";
 import type { State, Job, command } from "../core/game";
 
@@ -13,6 +22,11 @@ export function Staff({
   send,
   buildHouse,
 }: Props & { buildHouse: () => void }) {
+  const roles: Job[] = [
+    "farmer",
+    ...s.studies,
+    ...factoryKinds.filter((kind) => factoryWorkerUnlocked(s, kind)),
+  ];
   return (
     <>
       <h2>
@@ -35,7 +49,7 @@ export function Staff({
         </p>
       )}
       <Automation s={s} send={send} />
-      {(["farmer", ...s.studies] as Job[]).map((job) => (
+      {roles.map((job) => (
         <div className="row" key={job}>
           <span>
             {jobName(job)}{" "}
@@ -48,6 +62,7 @@ export function Staff({
                 ? "suggest"
                 : undefined
             }
+            data-tip={jobHelp[job]}
             aria-label={jobName(job) + "を雇用"}
             onClick={() => send({ type: "hire", job })}
           >
@@ -60,16 +75,31 @@ export function Staff({
           回収係 <small>台車に専任・住宅1枠</small>
         </span>
         <button
-          disabled={!s.collector && residents(s) >= beds(s)}
-          onClick={() =>
-            send({ type: s.collector ? "fireCollector" : "hireCollector" })
-          }
+          disabled={residents(s) >= beds(s)}
+          data-tip={collectorHelp}
+          onClick={() => send({ type: "hireCollector" })}
         >
-          {s.collector
-            ? "回収係を解雇"
-            : `回収係を雇用 ${economy.collectorCost} G`}
+          回収係を雇用 {displayGold(collectorCost(s))} G
         </button>
       </div>
+      {activeCarts(s).map((cart, index) => (
+        <div className="row" key={index}>
+          <span>
+            回収係 {index + 1}　
+            {cart.load
+              ? `積載 ${cart.load} 個`
+              : cart.target !== undefined
+                ? "素材へ移動"
+                : "待機・帰還"}
+          </span>
+          <button
+            aria-label={index ? `回収係 ${index + 1}を解雇` : "回収係を解雇"}
+            onClick={() => send({ type: "fireCollector", index })}
+          >
+            解雇
+          </button>
+        </div>
+      ))}
       {!!beds(s) && residents(s) >= beds(s) && <p>住宅が満員です</p>}
       {s.workers.length > 0 && (
         <h3>
@@ -85,7 +115,7 @@ export function Staff({
               {w.blocked ||
                 (w.target === null
                   ? "待機中"
-                  : special(w.job)
+                  : facilityJob(w.job)
                     ? w.work
                       ? "作業中"
                       : "移動中"
