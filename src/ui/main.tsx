@@ -12,7 +12,12 @@ import { Missions } from "./Missions";
 import { enemies, enemyArea, enemyHP } from "../content/enemies";
 import { displayGold } from "../core/gold";
 import { lifetimeRange } from "../core/allies";
-import { purchasesPaused, recoveryWave } from "../core/recovery";
+import {
+  purchasesPaused,
+  recoveryStalled,
+  recoveryWave,
+  sortieCount,
+} from "../core/recovery";
 import {
   commandMilestone,
   discoveryMilestone,
@@ -79,9 +84,9 @@ function hint() {
   const target = recoveryWave(s);
   if (purchasesPaused(s)) return "出撃待ち。種・稚体の自動購入を停止中";
   if (target) {
-    const army = s.units.filter((u) => u.ranch === undefined).length;
+    const army = sortieCount(s);
     return army < s.recovery.minimum
-      ? `敗北。Wave ${waveLabel(target)} へ補充待ち ${army}/${s.recovery.minimum} 体`
+      ? `敗北。Wave ${waveLabel(target)} へ補充待ち。出撃可能 ${army} 体 / 必要 ${s.recovery.minimum} 体${recoveryStalled(s) ? `。到達困難の可能性あり（待機中の最大 ${s.recoveryWait?.peak} 体）` : ""}`
       : `敗北。Wave ${waveLabel(target)} へ再出撃準備中`;
   }
   const step = guidance(s);
@@ -125,6 +130,8 @@ let milestoneId = 0;
 const snapshot = () =>
   JSON.stringify([
     session.status,
+    session.progress,
+    session.awayMs,
     session.report,
     netIncome()?.toString(),
     session.savedAt,
@@ -216,6 +223,9 @@ const snapshot = () =>
     s.result,
     s.preparing,
     s.recovery,
+    recoveryStalled(s),
+    s.recoveryWait?.peak,
+    s.renown.levels.attack,
     Math.ceil((s.restart * stepMs) / 1000),
     s.sortieMode,
     s.sortieStopped,
@@ -233,7 +243,7 @@ const snapshot = () =>
 let update = () => {};
 let gold: ReturnType<typeof goldEffects> | undefined;
 function send(action: Parameters<typeof command>[1]) {
-  if (session.status !== "playing") return false;
+  if (!scene.beforeInput()) return false;
   const balanceBefore = s.money;
   const hadAutomation = s.stats.automationReached;
   message = command(s, action);
@@ -269,7 +279,7 @@ function send(action: Parameters<typeof command>[1]) {
   return !message;
 }
 function collectDrops(ids: number[]) {
-  if (session.status !== "playing") return;
+  if (!scene.beforeInput()) return;
   let error = "";
   let collected = false;
   for (const id of ids) {
@@ -286,7 +296,7 @@ function collectDrops(ids: number[]) {
   update();
 }
 function tendPlots(tiles: number[], harvestedBefore?: number): FarmFeedback[] {
-  if (session.status !== "playing") return [];
+  if (!scene.beforeInput()) return [];
   const dragging = harvestedBefore !== undefined;
   const feedback: FarmFeedback[] = [];
   let error = "";
@@ -405,8 +415,9 @@ const scene = new MapScene(
     }
   },
   () => session.now(),
+  (run, forInput) => session.advanceForeground(run, forInput),
   (id, now, show) => {
-    if (session.status !== "playing") return;
+    if (!scene.beforeInput()) return;
     if (!command(s, { type: "tapEnemy", id, now }, false, false, false, show)) {
       session.save();
       update();
@@ -454,6 +465,7 @@ function App() {
     open(panel === area ? null : area);
   };
   const openEconomy = (tab: string) => {
+    setDetail(null);
     setEconomyTab(tab);
     open("economy");
   };
@@ -565,7 +577,10 @@ function App() {
       } else session.wake();
     };
     document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", () => session.hide());
+    const suspend = () => session.hide();
+    window.addEventListener("pagehide", suspend);
+    document.addEventListener("freeze", suspend);
+    document.addEventListener("resume", visibility);
     window.addEventListener("pageshow", visibility);
     const timer = setInterval(() => session.save(), 15000);
     const game = new Phaser.Game({
@@ -579,6 +594,11 @@ function App() {
     });
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", suspend);
+      window.removeEventListener("pageshow", visibility);
+      document.removeEventListener("freeze", suspend);
+      document.removeEventListener("resume", visibility);
       document.removeEventListener("pointerdown", enableAudio);
       document.removeEventListener("keydown", enableAudio);
       gold?.clear();
@@ -606,11 +626,7 @@ function App() {
             : `${net >= 0n ? "+" : ""}${displayGold(net)} G/分`}
         </span>
         <span title={`軍団上限なし・寿命 ${lifetimeRange(s).join("〜")}秒`}>
-          軍団{" "}
-          {compactCombat.format(
-            s.units.filter((u) => u.ranch === undefined).length,
-          )}{" "}
-          体
+          軍団 {compactCombat.format(sortieCount(s))} 体
         </span>
         <span title={`最高 ${s.best ? waveLabel(s.best) : "—"}`}>
           Wave {waveLabel(s.wave)}
@@ -952,7 +968,8 @@ function App() {
                           send={send}
                           place={startBuilding}
                           portrait={(kind) => scene.portrait(kind)}
-                          initialTab={
+                          choose={openEconomy}
+                          tab={
                             selectedSite.factory
                               ? "生産施設"
                               : selectedSite.mine
@@ -1021,8 +1038,10 @@ function App() {
                 panel === "skills" ||
                 panel === "catalog" ? (
                 <Economy
-                  key={panel === "economy" ? economyTab : panel}
-                  initialTab={
+                  key={panel}
+                  choose={setEconomyTab}
+                  showTabs={panel === "economy"}
+                  tab={
                     panel === "skills"
                       ? "スキルツリー"
                       : panel === "catalog"

@@ -2,7 +2,7 @@ import { displayGold } from "../core/gold";
 import { lastStoryWave, waveLabel } from "../content/rules";
 import { decode, key } from "../persistence/save";
 import type { Session } from "../persistence/session";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { soundEnabled, toggleSound } from "./sound";
 function SoundButton() {
   const [enabled, setEnabled] = useState(soundEnabled);
@@ -58,9 +58,21 @@ function Import({ session }: { session: Session }) {
 }
 export function Recovery({ session }: { session: Session }) {
   const status = session.status;
+  const modal = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    modal.current?.showModal();
+  }, []);
+  const seconds = Math.floor(session.awayMs / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
   return (
     <div className="shade">
-      <div className="panel save" role="dialog">
+      <dialog
+        ref={modal}
+        className="panel save recovery-dialog"
+        aria-label="保存・復帰"
+        onCancel={(event) => event.preventDefault()}
+      >
         {status === "damaged" ? (
           <>
             <h2>保存データを読み込めません</h2>
@@ -90,9 +102,21 @@ export function Recovery({ session }: { session: Session }) {
             </button>
           </>
         ) : (
-          <h2>離席中の結果を計算中…</h2>
+          <>
+            <h2>離席中の結果を計算中…</h2>
+            <p>
+              離席時間 {hours ? `${hours}時間` : ""}
+              {minutes}分{seconds % 60}秒
+            </p>
+            <progress
+              aria-label="離席計算の進捗"
+              max={100}
+              value={session.progress}
+            />
+            <span className="recovery-percent">{session.progress}%</span>
+          </>
         )}
-      </div>
+      </dialog>
     </div>
   );
 }

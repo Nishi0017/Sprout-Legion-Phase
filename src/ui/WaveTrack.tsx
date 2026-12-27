@@ -1,3 +1,4 @@
+import { sortieCount } from "../core/recovery";
 import { useState } from "react";
 import {
   bossWave,
@@ -27,7 +28,7 @@ export function WaveTrack({
   send: (a: Parameters<typeof command>[1]) => void;
 }) {
   const [choosing, choose] = useState(false);
-  const army = s.units.filter((u) => u.ranch === undefined).length;
+  const army = sortieCount(s);
   const enoughForNext = army >= (s.result === "lost" ? s.recovery.minimum : 1);
   const fighting = s.result === "fight";
   const start = Math.floor((s.wave - 1) / chapterSize) * chapterSize + 1;

@@ -1,0 +1,6 @@
+allies,bytes,medianEncodeMs,medianDecodeMs,roundTrip
+0,2754,0.016,4.093,true
+50,6540,0.030,2.693,true
+300,25703,0.113,2.724,true
+1200,95078,0.265,8.709,true
+5000,390936,2.481,28.119,true

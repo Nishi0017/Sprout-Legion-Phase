@@ -1,6 +1,9 @@
 import { waveLabel } from "../content/rules";
 import type { State, command } from "../core/game";
 import {
+  defaultRecovery,
+  recoveryStalled,
+  sortieCount,
   purchasesPaused,
   recoveryMaximum,
   recoveryWave,
@@ -46,6 +49,14 @@ export function Automation({
             ))}
           </select>
         </label>
+        <button
+          disabled={minimum === defaultRecovery.minimum}
+          onClick={() =>
+            send({ type: "recovery", mode, minimum: defaultRecovery.minimum })
+          }
+        >
+          初期値の4体に戻す
+        </button>
         <label>
           <input
             type="checkbox"
@@ -62,7 +73,14 @@ export function Automation({
         </label>
         {target > 0 && (
           <p>
-            復帰先 Wave {waveLabel(target)} ・ {s.units.length}/{minimum} 体
+            復帰先 Wave {waveLabel(target)} ・ 出撃可能 {sortieCount(s)} 体 /
+            必要 {minimum} 体
+          </p>
+        )}
+        {target > 0 && recoveryStalled(s) && (
+          <p>
+            復帰人数に届きにくい可能性があります。待機中の最大{" "}
+            {s.recoveryWait?.peak} 体。
           </p>
         )}
       </details>

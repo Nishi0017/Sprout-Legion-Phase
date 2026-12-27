@@ -153,6 +153,10 @@ export class MapScene extends Phaser.Scene {
       origin?: { x: number; y: number },
     ) => void,
     private wallTime: () => number,
+    private advanceForeground: (
+      run: (tickAt: number) => void,
+      forInput?: boolean,
+    ) => number | undefined,
     private tapEnemy: (id: number, now: number, show: BattleListener) => void,
   ) {
     super("map");
@@ -565,14 +569,17 @@ export class MapScene extends Phaser.Scene {
     }
     if (event.gold || visible) this.battleFeedback(event, origin);
   }
-  update(time: number, delta: number) {
+  beforeInput() {
+    return (
+      this.playing() &&
+      (!this.effects || this.stepSimulation(this.game.loop.now, true))
+    );
+  }
+
+  private stepSimulation(time: number, forInput = false) {
     const s = this.state;
-    if (!this.playing()) {
-      this.timer = 0;
-      return;
-    }
-    this.timer += Math.min(250, delta);
-    while (this.timer >= stepMs) {
+    const clockBefore = s.clock;
+    const interpolation = this.advanceForeground((tickAt) => {
       this.last.clear();
       this.lastCarts.clear();
       for (const cart of activeCarts(s))
@@ -584,11 +591,21 @@ export class MapScene extends Phaser.Scene {
         false,
         (event) => this.drawImpact(event, time),
         undefined,
-        this.wallTime(),
+        tickAt,
       );
-      this.timer -= stepMs;
-      this.refresh();
+    }, forInput);
+    if (interpolation === undefined) return false;
+    this.timer = interpolation;
+    if (s.clock !== clockBefore) this.refresh();
+    return true;
+  }
+
+  update(time: number, delta: number) {
+    if (!this.playing() || !this.stepSimulation(time)) {
+      this.timer = 0;
+      return;
     }
+    const s = this.state;
     this.refreshLandscape();
     const reducedMotion = this.motionPreference.matches;
     this.farmMotion.render(

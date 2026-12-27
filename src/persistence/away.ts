@@ -2,7 +2,7 @@ import { transitMaterials } from "../core/estate";
 import { potionIds } from "../content/potions";
 import { boost } from "../core/potions";
 import { goldAmount, goldValue } from "../core/gold";
-import { recoveryWave } from "../core/recovery";
+import { recoveryStalled, recoveryWave } from "../core/recovery";
 import { nextBattle, stableWave, tick, type State } from "../core/game";
 import { advanceResearch } from "../core/life";
 import { stepMs, waveDelay } from "../content/rules";
@@ -20,11 +20,44 @@ const total = (values: Record<string, number>) =>
   Object.values(values).reduce((sum, value) => sum + value, 0);
 
 // The caller commits the isolated snapshot before displaying any results.
-export function resume(save: Save, now: number) {
+export function resume(
+  save: Save,
+  now: number,
+  progress?: (percent: number) => void,
+) {
   const s = save.state;
   const awayMs = Math.max(0, now - save.savedAt);
   const ticks = realTicks(save.savedAt, now);
   const steps = Math.floor(ticks / 2);
+  const foregroundMs = save.foregroundMs ?? 0;
+  const foregroundTicks = Math.floor(foregroundMs / stepMs);
+  const foregroundAt = save.foregroundAt ?? save.savedAt;
+  const totalSteps = foregroundTicks + steps;
+  let lastProgress = progress ? performance.now() : 0;
+  function publish(index: number) {
+    if (!progress) return;
+    const time = performance.now();
+    if (time - lastProgress >= 250) {
+      lastProgress = time;
+      progress(Math.floor(((index + 1) * 100) / totalSteps));
+    }
+  }
+
+  // Restore the already elapsed, unprocessed foreground time before away
+  // progression. Only the latter contributes to the away report.
+  for (let i = 0; i < foregroundTicks; i++) {
+    const at = Math.max(
+      0,
+      Math.floor(foregroundAt - foregroundMs + (i + 1) * stepMs),
+    );
+    tick(s, false, undefined, undefined, at);
+    if (progress && (i & 1023) === 1023) publish(i);
+  }
+  const remainder = foregroundMs % stepMs;
+  delete save.foregroundAt;
+  if (remainder) save.foregroundMs = remainder;
+  else delete save.foregroundMs;
+
   const discoveredBefore = s.stats.discovered.length;
   const requested =
     s.awayWave === -1 ? stableWave(s) || s.lastCleared || s.best : s.awayWave;
@@ -83,6 +116,7 @@ export function resume(save: Save, now: number) {
   }
 
   let fundsPaused = false;
+  let recoveryDelay: { minimum: number; peak: number } | undefined;
   let wins = 0,
     defeats = 0;
   const visited = new Set<number>();
@@ -99,11 +133,23 @@ export function resume(save: Save, now: number) {
     const researchBonus =
       boost(s.shop, "wisdom", at) + boost(s.shop, "wisdom", at + stepMs);
     tick(s, !wave || s.sortieStopped, undefined, wave, at, researchBonus);
+    if (
+      wave &&
+      recoveryStalled(s) &&
+      s.recoveryWait &&
+      recoveryDelay?.peak !== s.recoveryWait.peak
+    )
+      recoveryDelay = {
+        minimum: s.recovery.minimum,
+        peak: s.recoveryWait.peak,
+      };
     if (wave && !fighting && s.result === "fight") visited.add(s.wave);
     if (fighting && s.result === "won") wins++;
     if (fighting && s.result === "lost") defeats++;
     if (!fundsPaused)
       fundsPaused = s.workers.some((w) => w.blocked === "離席中の資金温存");
+    if (progress && ((foregroundTicks + i) & 1023) === 1023)
+      publish(foregroundTicks + i);
   }
   if (ticks % 2) {
     const at = save.savedAt + steps * 2 * stepMs;
@@ -158,6 +204,7 @@ export function resume(save: Save, now: number) {
     discarded: s.discardedMaterials - before.discarded,
     fundsPaused,
     waitingForAllies,
+    recoveryDelay,
     shortages: steps
       ? [
           ...new Set(

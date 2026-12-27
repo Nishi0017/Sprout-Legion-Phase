@@ -73,12 +73,13 @@ const entries = (inputs: Inputs) =>
 
 function demands(s: State) {
   const result: Demand[] = [];
-  const staffed = new Set(s.workers.map((w) => w.job));
+  const staffed = (kind: Structure["kind"]) =>
+    s.workers.some((w) => w.job === kind);
   for (const b of s.sites) {
     if (!b.batch || b.batch.paused) continue;
     const automatic =
       (b.kind === "ranch" || b.kind === "pier" || b.kind === "pond") &&
-      staffed.has(b.kind);
+      staffed(b.kind);
     if (!automatic) continue;
     const inputs = siteDemand(b);
     if (Object.keys(inputs).length)
@@ -88,15 +89,6 @@ function demands(s: State) {
         inputs,
       });
   }
-  const processors = new Set(
-    s.sites.flatMap((b) =>
-      b.kind === "processor" &&
-      b.factory &&
-      (!b.factory.paused || b.factory.cycle)
-        ? [b.factory.recipe]
-        : [],
-    ),
-  );
   for (const b of s.sites) {
     const f = b.factory;
     if (
@@ -107,22 +99,36 @@ function demands(s: State) {
       (isBasicRecipe(f.recipe)
         ? materialCount(s, f.recipe) + basicProcessing[f.recipe].quantity >
           materialLimits[f.recipe]
-        : !staffed.has(b.kind) && (f.requestUntil ?? 0) <= s.clock)
+        : !staffed(b.kind) && (f.requestUntil ?? 0) <= s.clock)
     )
       continue;
-    const inputs: Inputs = { ...factoryRecipes[f.recipe].inputs };
-    const missing = (["parts", "fluid"] as const).filter(
-      (key) => s.lab[key] < (inputs[key] ?? 0),
-    );
-    if (missing.some((key) => !processors.has(key))) continue;
-    // Leave raw material free for the upstream processor while accumulating its output.
-    if (missing.length) delete inputs.stock;
+    let inputs: Inputs = factoryRecipes[f.recipe].inputs;
+    const needsParts = s.lab.parts < (inputs.parts ?? 0);
+    const needsFluid = s.lab.fluid < (inputs.fluid ?? 0);
+    const deferred = needsParts || needsFluid;
+    if (deferred) {
+      const supplying = (recipe: "parts" | "fluid") =>
+        s.sites.some(
+          (site) =>
+            site.kind === "processor" &&
+            site.factory?.recipe === recipe &&
+            (!site.factory.paused || site.factory.cycle),
+        );
+      if (
+        (needsParts && !supplying("parts")) ||
+        (needsFluid && !supplying("fluid"))
+      )
+        continue;
+      // Leave raw material free for the upstream processor.
+      inputs = { ...inputs };
+      delete inputs.stock;
+    }
     result.push({
       id: siteKey(b),
       priority: f.priority,
       inputs,
       durable: true,
-      deferred: !!missing.length,
+      deferred,
     });
   }
   return result;
@@ -132,8 +138,49 @@ const cache = new WeakMap<
   State,
   { clock: number; rows: Map<string, Assignment>; total: Inputs }
 >();
+// In a basic-only shortage, requests are durable and every input is raw
+// stock. While no stock arrives, the same eligible factories keep the same
+// queue positions and zero allocation. Track eligibility before reusing it.
+const basicShortages = new WeakMap<
+  State,
+  {
+    queue: Logistics["queue"];
+    requests: { site: Structure; priority: Priority }[];
+    allocation: NonNullable<ReturnType<typeof cache.get>>;
+  }
+>();
+
+function basicEligible(s: State, site: Structure) {
+  const f = site.factory;
+  return (
+    f &&
+    isBasicRecipe(f.recipe) &&
+    !f.paused &&
+    !f.cycle &&
+    s[f.recipe] + basicProcessing[f.recipe].quantity <= materialLimits[f.recipe]
+  );
+}
+
+function sameBasicShortage(
+  s: State,
+  previous: NonNullable<ReturnType<typeof basicShortages.get>>,
+) {
+  if (s.stock !== 0 || s.logistics.queue !== previous.queue) return false;
+  let index = 0;
+  for (const site of s.sites) {
+    if (site.batch || (site.factory && !isBasicRecipe(site.factory.recipe)))
+      return false;
+    if (!basicEligible(s, site)) continue;
+    const known = previous.requests[index++];
+    if (known?.site !== site || known.priority !== site.factory?.priority)
+      return false;
+  }
+  return index === previous.requests.length;
+}
+
 export const invalidateAllocation = (s: State) => {
   cache.delete(s);
+  basicShortages.delete(s);
 };
 
 function allocate(s: State, requests: Demand[]) {
@@ -154,15 +201,18 @@ function allocate(s: State, requests: Demand[]) {
         ),
       )
     : undefined;
-  const ranked = requests
-    .slice()
-    .sort(
-      (a, b) =>
-        (s.logistics.queue[a.id]?.since ?? s.clock) -
-          priorityOffset[a.priority] -
-          ((s.logistics.queue[b.id]?.since ?? s.clock) -
-            priorityOffset[b.priority]) || a.id.localeCompare(b.id),
-    );
+  const ranked =
+    requests.length < 2
+      ? requests
+      : requests
+          .slice()
+          .sort(
+            (a, b) =>
+              (s.logistics.queue[a.id]?.since ?? s.clock) -
+                priorityOffset[a.priority] -
+                ((s.logistics.queue[b.id]?.since ?? s.clock) -
+                  priorityOffset[b.priority]) || a.id.localeCompare(b.id),
+          );
   for (const request of ranked) {
     const { id, inputs } = request;
     const needs = entries(inputs).filter(([, n]) => n > 0);
@@ -232,6 +282,13 @@ export function allocations(s: State) {
 
 export function syncAllocation(s: State) {
   if (!s.advanced) return;
+  const previous = basicShortages.get(s);
+  if (previous && sameBasicShortage(s, previous)) {
+    previous.allocation.clock = s.clock;
+    cache.set(s, previous.allocation);
+    return;
+  }
+  if (previous) basicShortages.delete(s);
   const requests = demands(s);
   const queue = s.logistics.queue;
   const ids = new Set(requests.map((r) => r.id));
@@ -249,7 +306,8 @@ export function syncAllocation(s: State) {
       q.retry = s.clock + retryTicks;
     }
   }
-  const { rows } = allocate(s, requests);
+  const allocation = allocate(s, requests);
+  const { rows } = allocation;
   for (const [id, row] of rows) {
     const q = queue[id];
     if (row.waiting && Object.keys(row.held).length) {
@@ -262,6 +320,21 @@ export function syncAllocation(s: State) {
       delete q.partial;
       delete q.progress;
     }
+  }
+  if (
+    s.stock === 0 &&
+    s.sites.every(
+      (site) =>
+        !site.batch && (!site.factory || isBasicRecipe(site.factory.recipe)),
+    )
+  ) {
+    basicShortages.set(s, {
+      queue,
+      requests: s.sites
+        .filter((site) => basicEligible(s, site))
+        .map((site) => ({ site, priority: site.factory!.priority })),
+      allocation,
+    });
   }
 }
 

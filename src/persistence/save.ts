@@ -338,6 +338,7 @@ const state = z.object({
       minimum: int.positive(),
     })
     .default(defaultRecovery),
+  recoveryWait: z.object({ ticks: int, peak: int }).optional(),
   lastCleared: int.default(0),
   automaticBattle: z.literal(true).optional(),
   waveStreaks: z
@@ -379,12 +380,24 @@ export const saveVersion = 15;
 export type Save = {
   version: typeof saveVersion;
   savedAt: number;
+  foregroundMs?: number;
+  foregroundAt?: number;
   state: State;
 };
 export const key = "sprout-legion.save",
   backup = key + ".previous";
-export function encode(s: State, savedAt: number) {
-  return JSON.stringify({ version: saveVersion, savedAt, state: s });
+export function encode(
+  s: State,
+  savedAt: number,
+  foregroundMs = 0,
+  foregroundAt?: number,
+) {
+  return JSON.stringify({
+    version: saveVersion,
+    savedAt,
+    ...(foregroundMs > 0 && { foregroundMs, foregroundAt }),
+    state: s,
+  });
 }
 export function decode(raw: string): Save {
   const data = z
@@ -408,6 +421,12 @@ export function decode(raw: string): Save {
         z.literal(saveVersion),
       ]),
       savedAt: int,
+      foregroundMs: z
+        .number()
+        .nonnegative()
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional(),
+      foregroundAt: int.optional(),
       state,
     })
     .parse(JSON.parse(raw));
@@ -700,5 +719,11 @@ export function decode(raw: string): Save {
     );
     if (refund) funds(s, "refund", refund);
   }
-  return { version: saveVersion, savedAt: data.savedAt, state: s };
+  return {
+    version: saveVersion,
+    savedAt: data.savedAt,
+    ...(data.foregroundMs && { foregroundMs: data.foregroundMs }),
+    ...(data.foregroundAt !== undefined && { foregroundAt: data.foregroundAt }),
+    state: s,
+  };
 }

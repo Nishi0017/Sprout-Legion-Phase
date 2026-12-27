@@ -74,11 +74,14 @@ export function facilityInputs(b: Structure): Requirement[] {
 }
 
 export function ranchDemand(s: State) {
-  const staffed = s.workers.some((w) => w.job === "ranch");
-  const candidates = s.sites.filter(
-    (b) => needsParent(b) && (staffed || b.batch?.seeking),
-  );
-  if (!candidates.length) return;
+  let candidates: Structure[] | undefined;
+  let staffed: boolean | undefined;
+  for (const site of s.sites) {
+    if (!needsParent(site)) continue;
+    staffed ??= s.workers.some((w) => w.job === "ranch");
+    if (staffed || site.batch?.seeking) (candidates ??= []).push(site);
+  }
+  if (!candidates) return;
   const inbound = new Set(
     s.units.flatMap((u) => (u.ranch === undefined ? [] : [u.ranch])),
   );

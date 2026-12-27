@@ -66,7 +66,7 @@ export const missions: readonly Mission[] = [
     group: "main",
     title: "生き物の里",
     goal: 1,
-    hint: "経営のスキルツリーで「生き物の里」の解放条件を確認しよう。",
+    hint: "「研究」で「生き物の里」を解放しよう。",
     count: (s) => Number(s.advanced),
     reward: { stock: 2 },
     special: { medals: 3 },

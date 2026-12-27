@@ -5,7 +5,13 @@ import { freeIngredient } from "../core/allocation";
 import { Mines } from "./Mines";
 import { SkillTree } from "./SkillTree";
 import { hasSkill } from "../core/skills";
-import { frontier, frontierBlock, frontierCost } from "../core/frontier";
+import {
+  allyAttack,
+  frontier,
+  frontierBlock,
+  frontierCost,
+  frontierLimit,
+} from "../core/frontier";
 import { displayGold } from "../core/gold";
 import { lifetimeBonus } from "../core/allies";
 import { Bestiary } from "./Bestiary";
@@ -43,52 +49,52 @@ export function Economy({
   renown,
   staff,
   onlyTile,
-  initialTab = "在庫",
+  tab,
+  choose,
+  showTabs,
 }: {
   s: State;
   send: (a: Parameters<typeof command>[1]) => void;
   go: Travel;
   place: (method: Method | "mine" | FactoryKind) => void;
   portrait: (kind: Species) => string | undefined;
-  initialTab?: string;
+  tab: string;
+  choose: (tab: string) => void;
+  showTabs?: boolean;
   onlyTile?: number;
   renown: () => void;
   staff: () => void;
 }) {
-  const [tab, choose] = useState(initialTab);
   const [showLab, setShowLab] = useState(false);
   const material = groundMaterials(s);
   const sale = freeIngredient(s, "stock");
+  const studyBlock = tab === "研究" && s.advanced ? frontierBlock(s) : "";
   return (
     <>
-      {onlyTile === undefined &&
-        initialTab !== "図鑑" &&
-        initialTab !== "スキルツリー" && (
-          <div
-            className="economy-navigation"
-            role="group"
-            aria-label="経営の操作"
-          >
-            {["在庫", "研究", "里", "統計", "採掘所", "生産施設"].map(
-              (name) => (
-                <button
-                  key={name}
-                  aria-pressed={tab === name}
-                  onClick={() => {
-                    choose(name);
-                    setShowLab(false);
-                  }}
-                >
-                  {name}
-                  {name === "図鑑" && s.stats.unreadDiscoveries.length > 0 && (
-                    <span className="catalog-dot" aria-hidden="true" />
-                  )}
-                </button>
-              ),
-            )}
-            <button onClick={renown}>永続強化</button>
-          </div>
-        )}
+      {showTabs && (
+        <div
+          className="economy-navigation"
+          role="group"
+          aria-label="経営の操作"
+        >
+          {["在庫", "研究", "里", "統計", "採掘所", "生産施設"].map((name) => (
+            <button
+              key={name}
+              aria-pressed={tab === name}
+              onClick={() => {
+                choose(name);
+                setShowLab(false);
+              }}
+            >
+              {name}
+              {name === "図鑑" && s.stats.unreadDiscoveries.length > 0 && (
+                <span className="catalog-dot" aria-hidden="true" />
+              )}
+            </button>
+          ))}
+          <button onClick={renown}>永続強化</button>
+        </div>
+      )}
       {tab === "スキルツリー" && (
         <SkillTree s={s} unlock={(id) => send({ type: "unlockSkill", id })} />
       )}
@@ -214,7 +220,7 @@ export function Economy({
               <h4>
                 継続軍団研究 <small>Lv.{s.frontierLevel}</small>
               </h4>
-              <p>仲間の攻撃と最大HPが毎段階およそ2倍</p>
+              <p>能力上限までは仲間の攻撃と最大HPが毎段階およそ2倍</p>
               {!hasSkill(s, "frontier") ? (
                 <button onClick={() => choose("スキルツリー")}>
                   解放条件をスキルツリーで確認
@@ -224,14 +230,16 @@ export function Economy({
                   <p>
                     研究ポイント {s.lab.points} / 必要 {frontier.pointCost} pt
                   </p>
-                  {frontierBlock(s) && (
-                    <p className="economy-warning">{frontierBlock(s)}</p>
+                  {studyBlock && (
+                    <p className="economy-warning">{studyBlock}</p>
                   )}
                   <button
-                    disabled={!!frontierBlock(s)}
+                    disabled={!!studyBlock}
                     onClick={() => send({ type: "frontierStudy" })}
                   >
-                    研究 {displayGold(frontierCost(s))} G
+                    {frontierLimit(s)
+                      ? "継続軍団研究"
+                      : `研究 ${displayGold(frontierCost(s))} G`}
                   </button>
                 </>
               )}
@@ -254,12 +262,12 @@ export function Economy({
             </button>
           </div>
           <p>
-            火 → 草 → 水 → 火 の順で有利。攻撃は有利で1.5倍、不利で0.75倍です。
+            火 → 草 → 水 → 火
+            の順で有利。攻撃は有利で1.5倍、不利で0.75倍です。等倍攻撃には恒常強化を反映し、支援・秘薬は戦闘中に適用されます。
           </p>
           {s.unlocked.map((k) => (
             <div key={k} className="row">
-              {crops[k].name}　{affinity[k]}　攻撃{" "}
-              {crops[k].damage + s.power + s.frontierLevel}
+              {crops[k].name}　{affinity[k]}　等倍攻撃 {allyAttack(s, k)}
             </div>
           ))}
         </>

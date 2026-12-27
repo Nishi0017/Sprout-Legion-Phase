@@ -1,13 +1,40 @@
 import { discountedCost } from "../core/renown";
 import { displayGold as formatHireGold } from "../core/gold";
 import { stepMs } from "../content/rules";
-import { eras, labRules, life, research } from "../content/life";
+import {
+  eras,
+  labRules,
+  life,
+  processing,
+  products,
+  recipes,
+  research,
+} from "../content/life";
+import { factories, factoryKinds } from "../content/factories";
+import { factoryBuildEra } from "../core/factories";
 import { dispatchBlock, type LabAction } from "../core/life";
 import { missingAmount } from "../core/requirements";
 import type { State, command } from "../core/game";
 import { Requirements } from "./Requirements";
 
-const unlocks = ["祭壇と召喚", "製造工房・加工場", "培養施設・上位レシピ"];
+function unlocks(era: number) {
+  return [
+    ...factoryKinds
+      .filter((kind) => factoryBuildEra(kind) === era)
+      .map((kind) => factories[kind].name),
+    ...products
+      .filter((id) => recipes[id].era === era)
+      .map((id) => life[id].name),
+    ...Object.values(processing)
+      .filter((recipe) => recipe.era === era)
+      .map((recipe) => recipe.name + "レシピ"),
+    ...factoryKinds
+      .filter(
+        (kind) => factoryBuildEra(kind) < era && factories[kind].era === era,
+      )
+      .map((kind) => factories[kind].job),
+  ].join("・");
+}
 
 export function Lab({
   s,
@@ -69,7 +96,7 @@ export function Lab({
         )}
         {research[l.era] ? (
           <>
-            <p>次の時代で解放　{unlocks[l.era]}</p>
+            <p>次の時代で解放　{unlocks(l.era + 1)}</p>
             <Requirements
               s={s}
               needs={[{ resource: "points", amount: research[l.era] }]}

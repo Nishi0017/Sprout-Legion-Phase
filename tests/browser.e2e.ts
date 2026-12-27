@@ -3,7 +3,8 @@ import { stepMs } from "../src/content/rules";
 import { test, expect, type Page } from "@playwright/test";
 import { newAlly } from "../src/core/allies";
 import { command, initial } from "../src/core/game";
-import { encode } from "../src/persistence/save";
+import { decode, encode } from "../src/persistence/save";
+import { resume } from "../src/persistence/away";
 const exactButton = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const pickSkill = (
@@ -413,6 +414,11 @@ test("手動で雇用費を稼ぎ、畑の管理人による栽培・出撃と�
   // All four beds must have finished growing before the first harvest.
   await page.waitForTimeout(500);
   await tend("収穫");
+  // The core test bounds the fight in game ticks. Here rendering and scheduling
+  // can delay the DOM update, so wait for this encounter's terminal state.
+  await expect(page.locator("footer")).toContainText(/勝利|敗北/, {
+    timeout: 15000,
+  });
   await expect(page.locator("footer")).toContainText("勝利");
   await useControl(page, "出撃モード", "click");
   await page
@@ -775,6 +781,10 @@ test("スマホで研究員を雇い、時代研究から独立生産施設を�
     await expect(page.locator(".life-lab")).toHaveAttribute("open", "");
   };
   await open();
+  const heading = page.locator(".side-panel > .panel-heading b");
+  const preview = page.locator(".life-lab").getByText(/^次の時代で解放/);
+  await expect(heading).toHaveText("里");
+  await expect(preview).toContainText("祭壇");
   await tap("住み込み研究員を雇用 120 G");
   await expect(page.getByText(/次の研究に必要なポイントまで約/)).toBeVisible();
   for (const index of [0, 1]) {
@@ -783,11 +793,17 @@ test("スマホで研究員を雇い、時代研究から独立生産施設を�
       timeout: eraResearch[index] * labRules.period * stepMs + 7000,
     });
     await tap(name);
+    await expect(preview).not.toContainText("加工場");
+    await expect(preview).toContainText(index === 0 ? "製造工房" : "培養施設");
+    await expect(preview).toContainText(
+      index === 0 ? "部品レシピ" : "培養液レシピ",
+    );
   }
   await expect(page.locator(".life-lab")).toContainText(
     "新規生産・加工は「経営 → 生産施設」",
   );
   await useControl(page, "生産施設", "tap");
+  await expect(heading).toHaveText("生産施設");
   await expect(
     page.getByRole("button", { name: /製造工房を建てる/ }),
   ).toBeVisible();
@@ -2500,12 +2516,42 @@ for (const mobile of [false, true]) {
       };
       await page.goto("/");
       await open();
+      const checkLayout = async () => {
+        const list = page.getByRole("region", {
+          name: "生産施設",
+          exact: true,
+        });
+        expect(
+          await list.evaluate((el) => {
+            const controls = Array.from(el.querySelectorAll("button, select"));
+            return (
+              el.scrollWidth <= el.clientWidth &&
+              controls.every(
+                (control) =>
+                  control.scrollWidth <= control.clientWidth &&
+                  control.scrollHeight <= control.clientHeight,
+              )
+            );
+          }),
+        ).toBe(true);
+      };
+      const heading = page.locator(".side-panel > .panel-heading b");
+      for (const name of ["在庫", "里", "生産施設"]) {
+        await press(name);
+        await expect(heading).toHaveText(name);
+        await expect(exactButton(page, name)).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+      }
+      await checkLayout();
       await press("加工場を建てる 100 G");
       await tapFarmTile(page, 18, mobile);
       await press("ここに建設");
       await useControl(page, "建設を終了", "click");
       await open();
       const factory = page.getByRole("region", { name: "加工場 マス 19" });
+      await checkLayout();
       await factory.getByLabel("生産レシピ").selectOption("fluid");
       await press("生産開始");
       await expect(factory).toContainText("生産中");
@@ -2771,5 +2817,341 @@ for (const mobile of [false, true]) {
       dialog.getByText(/芽スライムの群れ Lv10 · 3,500体/),
     ).toBeVisible();
     await page.close();
+  });
+}
+
+for (const mobile of [false, true]) {
+  test(`G2-A ${mobile ? "スマホ" : "PC"}の攻撃表示・研究上限・敗北復帰`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      hasTouch: mobile,
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+    });
+    const method = mobile ? "tap" : "click";
+    const press = (name: string) => useControl(page, name, method);
+    const game = initial();
+    Object.assign(game, {
+      advanced: true,
+      best: 30,
+      frontierLevel: 2,
+      sortieStopped: true,
+    });
+    Object.assign(game.lab, { era: 3, scientist: true, points: 5 });
+    await page.addInitScript(
+      (raw) => {
+        const key = "sprout-legion.save";
+        if (!localStorage.getItem(key)) {
+          const data = JSON.parse(raw);
+          data.savedAt = Date.now();
+          localStorage.setItem(key, JSON.stringify(data));
+        }
+      },
+      encode(game, 0),
+    );
+    await page.goto("/");
+    await press("里");
+    await expect(page.getByText(/岩イノシシ.*等倍攻撃 36/)).toBeVisible();
+    await press("閉じる");
+    await press("経営");
+    await press("倉庫");
+    await press("研究");
+    await expect(page.getByText(/スライム.*等倍攻撃 20/)).toBeVisible();
+    await press("閉じる");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pagehide"));
+      const key = "sprout-legion.save";
+      const data = JSON.parse(localStorage.getItem(key)!);
+      Object.assign(data.state, {
+        best: 550,
+        wave: 551,
+        frontierLevel: 53,
+        result: "lost",
+        gateHP: 0,
+        preparing: false,
+        sortieStopped: false,
+        restart: 1,
+        awayWave: 550,
+        recovery: { mode: "fallback", minimum: 100 },
+      });
+      data.savedAt = Date.now() - 310_000;
+      localStorage.setItem(key, JSON.stringify(data));
+    });
+    await page.reload();
+    const report = page.getByRole("dialog", { name: "おかえりなさい！" });
+    await expect(report).toContainText("必要 100 体に対し待機中の最大 0 体");
+    await exactButton(page, "離席リザルトを閉じる")[method]();
+    await expect(page.getByRole("status")).toContainText(
+      "出撃可能 0 体 / 必要 100 体",
+    );
+    await press("雇用 0/3");
+    await page.getByText("敗北後の復帰設定", { exact: true })[method]();
+    await expect(
+      page.getByText("待機中の最大 0 体。", { exact: false }),
+    ).toBeVisible();
+    const minimum = page.getByLabel("再出撃に必要な仲間");
+    await expect(minimum).toHaveValue("100");
+    await exactButton(page, "初期値の4体に戻す")[method]();
+    await expect(minimum).toHaveValue("4");
+    await press("閉じる");
+    await press("経営");
+    await press("倉庫");
+    await press("研究");
+    await expect(
+      page.getByText("能力上限に達し、次の研究で戦力が上がりません"),
+    ).toBeVisible();
+    await expect(exactButton(page, "継続軍団研究")).toBeDisabled();
+    await page.close();
+  });
+}
+
+for (const mobile of [false, true]) {
+  test(`G2-B ${mobile ? "スマホ" : "PC"}の離席進捗・計算中の再読み込み`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      hasTouch: mobile,
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 820 },
+    });
+    try {
+      const s = initial();
+      s.best = 1;
+      s.money = "100";
+      expect(command(s, { type: "build", kind: "mine", tile: 18 })).toBe("");
+      expect(command(s, { type: "stopSortie" })).toBe("");
+      await page.addInitScript(
+        (raw) => {
+          const key = "sprout-legion.save";
+          if (!localStorage.getItem(key)) localStorage.setItem(key, raw);
+          if (sessionStorage.getItem("g2b-reloaded")) return;
+          // Hold the real worker's final message for one navigation; progress
+          // messages still come from the simulation.
+          const NativeWorker = window.Worker;
+          window.Worker = class extends NativeWorker {
+            set onmessage(handler: Worker["onmessage"]) {
+              super.onmessage = (event) => {
+                if (event.data.type !== "result") handler?.call(this, event);
+              };
+            }
+          };
+        },
+        encode(s, Date.now() - 86_401_000),
+      );
+      await page.goto("/");
+      const modal = page.getByRole("dialog", { name: "保存・復帰" });
+      const progress = modal.getByRole("progressbar");
+      await expect(modal).toContainText("離席時間 24時間");
+      await expect
+        .poll(async () => Number(await progress.getAttribute("value")))
+        .toBeGreaterThan(0);
+      await page.keyboard.press("Escape");
+      await expect(modal).toBeVisible();
+      await page.keyboard.press("Tab");
+      const backgroundButton = page.locator(".main-menu button").first();
+      await backgroundButton.evaluate((button) =>
+        (button as HTMLElement).focus(),
+      );
+      await expect(backgroundButton).not.toBeFocused();
+      await page.evaluate(() => sessionStorage.setItem("g2b-reloaded", "1"));
+      await expect(page.locator(".away-result")).toHaveCount(0);
+      await page.reload();
+      const report = page.getByRole("dialog", { name: "おかえりなさい！" });
+      await expect(report).toContainText("+4320 G", { timeout: 30000 });
+      const money = await page.locator("strong").innerText();
+      await page.reload();
+      await expect(page.locator("strong")).toHaveText(money);
+      await expect(report).toHaveCount(0);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("里のミッションは条件閲覧では進まず、解放後の報酬は一度だけ", async ({
+  page,
+}) => {
+  const game = initial();
+  game.tutorial = "skip";
+  game.best = 1;
+  game.stats.automationReached = true;
+  game.stats.produced.slime = 6;
+  game.stats.enemyKills.sprig = 6;
+  await page.addInitScript(
+    (raw) => {
+      const key = "sprout-legion.save";
+      if (!localStorage.getItem(key)) {
+        const save = JSON.parse(raw);
+        save.savedAt = Date.now();
+        localStorage.setItem(key, JSON.stringify(save));
+      }
+    },
+    encode(game, 0),
+  );
+  await page.goto("/");
+  const missions = () =>
+    page.getByRole("button", { name: /^ミッション/ }).click();
+  const card = page.locator(".mission-card").filter({ hasText: "生き物の里" });
+  const next = page
+    .locator(".mission-card")
+    .filter({ hasText: "研究のはじまり" });
+  await useControl(page, "里", "click");
+  await exactButton(page, "里の解放条件をスキルツリーで確認").click();
+  await pickSkill(page, "生き物の里");
+  await expect(exactButton(page, "生き物の里を解放")).toBeEnabled();
+  await missions();
+  await expect(card).toContainText("「研究」で「生き物の里」を解放しよう。");
+  await expect(card).toContainText("進捗 0 / 1");
+  await expect(next).toContainText("前のメインミッション達成で解放");
+  await useControl(page, "スキルツリー", "click");
+  await useControl(page, "生き物の里を解放", "click");
+  await missions();
+  await expect(card).toContainText("達成・未受取");
+  await expect(next).toContainText("進捗 0 / 1");
+  await exactButton(page, "生き物の里の報酬を受取").click();
+  await expect(card).toContainText("受取済み");
+  await page.reload();
+  await missions();
+  await expect(card).toContainText("受取済み");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  const state = await savedState(page);
+  expect([state.stock, state.shop.medals]).toEqual([2, 3]);
+});
+
+for (const [width, height] of [
+  [1212, 799],
+  [390, 844],
+  [844, 390],
+  [740, 360],
+]) {
+  test(`初勝利後の案内と次戦の秒数がメニューに隠れない ${width}×${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const game = initial();
+    // Finish Wave 1-1 in the browser so the reward and tutorial appear together.
+    game.money = "56";
+    game.units.push(newAlly(game, "slime", 9, 4));
+    command(game, { type: "wave", wave: 1 });
+    game.enemies.length = 1;
+    Object.assign(game.enemies[0], { hp: 1, x: 10, cool: 12 });
+    await page.addInitScript(
+      (raw) => {
+        const save = JSON.parse(raw);
+        save.savedAt = Date.now();
+        localStorage.setItem("sprout-legion.save", JSON.stringify(save));
+      },
+      encode(game, 0),
+    );
+    await page.goto("/");
+    await expect(page.locator(".game-guide")).toContainText("住宅を建てよう");
+    const counter = page.locator(".wave-countdown");
+    await expect(counter).toHaveText(/Wave 1-2 まで [1-3]秒/);
+    await expect(page.locator(".first-reward")).toBeInViewport({ ratio: 1 });
+    const clearance = await page.evaluate(() => {
+      const rect = (selector: string) =>
+        document.querySelector(selector)!.getBoundingClientRect();
+      return (
+        Math.min(innerHeight, rect(".main-menu").top) -
+        Math.max(rect(".wave-countdown").bottom, rect(".stop-sortie").bottom)
+      );
+    });
+    expect(clearance).toBeGreaterThanOrEqual(0);
+    if (width === 1212) {
+      await expect(page.locator(".waveLabel")).toHaveText("Wave 1-2", {
+        timeout: 10000,
+      });
+      await exactButton(page, "出撃停止").click();
+      await expect(exactButton(page, "停止予約中")).toBeDisabled();
+    } else {
+      await exactButton(page, "出撃停止").click();
+      await expect(counter).toHaveCount(0);
+      await expect(exactButton(page, "出撃開始")).toBeEnabled();
+    }
+  });
+}
+
+for (const boundary of [
+  "背景復帰",
+  "再読み込み",
+  "壁時計のみ進むスリープ相当",
+]) {
+  test(`PERF-01 停止フレームの残りを ${boundary} で一度だけ処理する`, async ({
+    page,
+  }) => {
+    const game = initial();
+    game.advanced = true;
+    game.lab.scientist = true;
+    game.tutorial = "skip";
+    game.awayWave = 0;
+    game.stock = 30;
+    game.money = "500";
+    expect(command(game, { type: "build", kind: "processor", tile: 18 })).toBe(
+      "",
+    );
+    await page.clock.install({ time: new Date("2026-06-01T00:00:00Z") });
+    await page.addInitScript(
+      (raw) => {
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (data, ...rest: []) {
+          if (typeof data?.now === "number" && data.save)
+            sessionStorage.setItem("perf01-resume-at", String(data.now));
+          return send.call(this, data, ...rest);
+        };
+        const key = "sprout-legion.save";
+        if (!localStorage.getItem(key)) {
+          const save = JSON.parse(raw);
+          save.savedAt = Date.now();
+          localStorage.setItem(key, JSON.stringify(save));
+        }
+      },
+      encode(game, 0),
+    );
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+    const pauseAt = await page.evaluate(() => Date.now() + 500);
+    await page.clock.pauseAt(pauseAt);
+    await page.clock.fastForward(6000);
+    const read = () =>
+      page.evaluate(() => localStorage.getItem("sprout-legion.save")!);
+    if (boundary === "壁時計のみ進むスリープ相当") {
+      const present = await page.evaluate(() => Date.now());
+      await page.clock.setSystemTime(present + 15_000);
+      await page.clock.runFor(20);
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      const checkpoint = decode(await read());
+      expect(checkpoint.foregroundMs).toBeGreaterThan(4000);
+      await page.clock.fastForward(15_000);
+      expect(decode(await read())).toEqual(checkpoint);
+      if (boundary === "背景復帰")
+        await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+      else await page.reload();
+    }
+    await expect(
+      page.getByRole("button", { name: "離席リザルトを閉じる" }),
+    ).toBeVisible();
+    const resumed = decode(await read());
+    const checkpoint = decode(
+      await page.evaluate(() =>
+        localStorage.getItem("sprout-legion.save.previous")!,
+      ),
+    );
+    expect(checkpoint.foregroundMs).toBeGreaterThan(4000);
+    const resumeAt = await page.evaluate(() =>
+      Number(sessionStorage.getItem("perf01-resume-at")),
+    );
+    // Playwright can round the mocked wall clock at navigation. Use the
+    // timestamp actually sent to the worker to compare the full state.
+    expect(Math.abs(resumeAt - checkpoint.savedAt - 15_000)).toBeLessThan(100);
+    const expected = resume(checkpoint, resumeAt);
+    expect(resumed.state).toEqual(expected.save.state);
+    expect(resumed.foregroundMs ?? 0).toBeLessThan(100);
+    await page.reload();
+    await expect(page.locator("canvas")).toBeVisible();
+    expect(decode(await read()).state).toEqual(resumed.state);
   });
 }

@@ -38,12 +38,20 @@ import {
   type EnemyKind,
 } from "../content/enemies";
 import type { SkillId } from "../content/skills";
-import { hasSkill, unlockSkill } from "./skills";
-import { frontierFactor, maxAllyHP, studyFrontier } from "./frontier";
+import { unlockSkill } from "./skills";
+import {
+  allyAttack,
+  flowerHealing,
+  maxAllyHP,
+  studyFrontier,
+} from "./frontier";
 import type { ProductionCost, RefundableResource } from "./productionCost";
 import { expireAllies, newAlly } from "./allies";
 import {
   defaultRecovery,
+  sortieCount,
+  recoveryWaitLimit,
+  type RecoveryWait,
   recoveryMaximum,
   recoveryModes,
   recoveryWave,
@@ -173,6 +181,7 @@ export type State = ReturnType<typeof village> &
     waveStreaks: { wave: number; wins: number }[];
     awayWave: number;
     recovery: RecoveryPolicy;
+    recoveryWait?: RecoveryWait;
     frontierLevel: number;
     skills: SkillId[];
     lastCleared: number;
@@ -398,6 +407,8 @@ export function command(
       return `再出撃の必要数は1〜${recoveryMaximum}体で選んでください`;
     if (a.mode === "fallback" && !s.best)
       return "最初のWave攻略後に設定できます";
+    if (s.recovery.minimum !== a.minimum || s.recovery.mode !== a.mode)
+      delete s.recoveryWait;
     s.recovery = { mode: a.mode, minimum: a.minimum };
     return "";
   }
@@ -485,10 +496,12 @@ export function command(
   if (a.type === "sortieMode") {
     if (!sortieModes.includes(a.mode)) return "出撃モードが無効です";
     if (s.result === "fight") return "戦闘終了までお待ちください";
+    delete s.recoveryWait;
     s.sortieMode = a.mode;
     return "";
   }
   if (a.type === "stopSortie") {
+    delete s.recoveryWait;
     s.sortieStopped = true;
     s.restart = 0;
     return "";
@@ -501,6 +514,7 @@ export function command(
     )
       return "未解放のWaveです";
     if (s.result === "fight") return "戦闘終了までお待ちください";
+    delete s.recoveryWait;
     if (a.type === "selectWave") {
       s.wave = a.wave;
       s.result = "idle";
@@ -616,6 +630,7 @@ function enemyHit(s: State, target: Unit, attack: number, element: string) {
   return damage;
 }
 function walk(u: Unit, x: number, y: number, speed: number) {
+  if (u.x === x && u.y === y) return;
   const dist = Math.hypot(x - u.x, y - u.y);
   if (dist <= speed) {
     u.x = x;
@@ -627,10 +642,10 @@ function walk(u: Unit, x: number, y: number, speed: number) {
   u.y += (y - u.y) * ratio;
 }
 function deliverParents(s: State) {
-  const ranches = new Map(
-    s.sites.filter((b) => needsParent(b)).map((b) => [b.tile, b]),
-  );
-  if (!ranches.size) {
+  let ranches: Map<number, State["sites"][number]> | undefined;
+  for (const site of s.sites)
+    if (needsParent(site)) (ranches ??= new Map()).set(site.tile, site);
+  if (!ranches) {
     for (const ally of s.units) if (ally.ranch !== undefined) delete ally.ranch;
     return;
   }
@@ -698,6 +713,7 @@ function nearest(
   for (const target of targets) {
     if (target.hp <= 0 || (eligible && !eligible(target))) continue;
     const gap = Math.abs(target.x - from.x);
+    if (gap === 0) return target;
     if (gap >= distance) continue;
     closest = target;
     distance = gap;
@@ -770,25 +786,36 @@ export function tick(
       if (autoSelling(s, material)) sellMaterial(s, material, true);
   deliverParents(s);
   if (farmOnly) {
+    delete s.recoveryWait;
     for (const u of s.units)
       if (u.ranch === undefined && (s.result !== "fight" || u.x < gate.x))
         walk(u, gate.x, gate.y, fighters[u.crop].speed);
     return;
   }
+  let waiting = false;
   if (s.restart > 1) s.restart--;
   else if (s.restart === 1) {
     const wave = awayWave ?? scheduledBattle(s);
     const needed = s.result === "lost" ? s.recovery.minimum : 1;
     if (!wave) s.restart = 0;
-    else if (s.units.filter((u) => u.ranch === undefined).length >= needed) {
-      if (s.result === "lost") {
-        s.sortieMode = "repeat";
-        s.notice = `敗北から復帰。Wave ${waveLabel(wave)} の自動周回に切り替えました`;
-        s.noticeUntil = s.clock + 45;
+    else {
+      const army = sortieCount(s);
+      if (army >= needed) {
+        if (s.result === "lost") {
+          s.sortieMode = "repeat";
+          s.notice = `敗北から復帰。Wave ${waveLabel(wave)} の自動周回に切り替えました`;
+          s.noticeUntil = s.clock + 45;
+        }
+        begin(s, wave, true);
+      } else if (s.result === "lost" && recoveryWave(s)) {
+        waiting = true;
+        const wait = (s.recoveryWait ??= { ticks: 0, peak: 0 });
+        wait.ticks = Math.min(wait.ticks + 1, recoveryWaitLimit);
+        wait.peak = Math.max(wait.peak, army);
       }
-      begin(s, wave, true);
     }
   }
+  if (!waiting) delete s.recoveryWait;
   for (const u of s.units) {
     if (u.cool) u.cool--;
     if (u.hit) u.hit--;
@@ -800,8 +827,7 @@ export function tick(
     return;
   }
   const def = battleDefinition(s);
-  const attackPercent =
-    boost(s.shop, "courage", now) + passivePercent(s, "attack");
+  const courage = boost(s.shop, "courage", now);
   const fortune = boost(s.shop, "fortune", now) + passivePercent(s, "bounty");
   for (const enemy of s.enemies) {
     if (enemy.cool) enemy.cool--;
@@ -814,8 +840,6 @@ export function tick(
       u.x >= gate.x &&
       u.hp > 0,
   );
-  const strength = frontierFactor(s.frontierLevel);
-  const thornBoost = hasSkill(s, "thornVolley") ? 2 : 0;
   const tanks = s.units.filter(
     (u) => fighters[u.crop].role === "タンク" && u.x >= gate.x,
   );
@@ -847,9 +871,7 @@ export function tick(
         const heal =
           u.crop === "queen"
             ? Math.max(1, Math.floor((maximum * supportRules.starHeal) / 100))
-            : (supportRules.flowerBase +
-                s.lab.era * supportRules.flowerPerEra) *
-              strength;
+            : flowerHealing(s.lab.era, s.frontierLevel);
         ally.hp = Math.min(maximum, ally.hp + heal);
         show?.({
           kind: "heal",
@@ -872,26 +894,13 @@ export function tick(
     else if (!u.cool) {
       const elementFactor = multiplier(affinity[u.crop], def.element);
       const forged = supportNear(supports, "forge", u);
-      const attackFactor =
-        (100 + attackPercent + (forged ? supportRules.forgeAttack : 0)) / 100;
       const damage = hit(
         e,
-        Math.min(
-          maxWave,
-          Math.max(
-            1,
-            Math.floor(
-              (stats.damage +
-                (u.crop === "thorn" ? thornBoost : 0) +
-                s.power +
-                s.frontierLevel +
-                (forged ? supportRules.forgeFlat : 0)) *
-                strength *
-                elementFactor *
-                attackFactor,
-            ),
-          ),
-        ),
+        allyAttack(s, u.crop, {
+          element: elementFactor,
+          forged,
+          potion: courage,
+        }),
       );
       u.cool = stats.interval;
       const bounty = e.hp

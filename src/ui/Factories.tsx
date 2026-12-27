@@ -13,6 +13,7 @@ import { stepMs } from "../content/rules";
 import { buildCost } from "../core/estate";
 import {
   factoryBlock,
+  factoryBuildEra,
   factoryUnlocked,
   factoryWorkerUnlocked,
 } from "../core/factories";
@@ -43,7 +44,7 @@ export function Factories({
 }) {
   const selected = s.sites.find((site) => site.tile === onlyTile);
   return (
-    <section aria-label="生産施設">
+    <section className="factory-list" aria-label="生産施設">
       {!s.advanced && (
         <p>生き物の里と生命研究所の時代研究で施設を解放できます。</p>
       )}
@@ -60,13 +61,13 @@ export function Factories({
               <h3>{definition.name}</h3>
               {selected ? null : known ? (
                 <button onClick={() => place(kind)}>
-                  {definition.name}を建てる {displayGold(buildCost(s, kind))} G
+                  {definition.name}を建てる{" "}
+                  <span className="factory-price">
+                    {displayGold(buildCost(s, kind))} G
+                  </span>
                 </button>
               ) : (
-                <p>
-                  {kind === "processor" ? "生き物の里" : eras[definition.era]}
-                  で解放
-                </p>
+                <p>{eras[factoryBuildEra(kind)]}で解放</p>
               )}
               {s.sites
                 .filter(

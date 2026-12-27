@@ -43,8 +43,11 @@ export type FactoryAction =
   | { type: "factoryPriority"; tile: number; priority: Priority }
   | { type: "pauseFactory"; tile: number };
 
+// Basic processing precedes the specialist and advanced recipes.
+export const factoryBuildEra = (kind: FactoryKind) =>
+  kind === "processor" ? 0 : factories[kind].era;
 export const factoryUnlocked = (s: State, kind: FactoryKind) =>
-  s.advanced && (kind === "processor" || s.lab.era >= factories[kind].era);
+  s.advanced && s.lab.era >= factoryBuildEra(kind);
 export const factoryWorkerUnlocked = (s: State, kind: FactoryKind) =>
   s.advanced && s.lab.era >= factories[kind].era;
 export const createFactory = (kind: FactoryKind, era: number): Factory => ({
@@ -124,7 +127,7 @@ export function factoryCommand(s: State, action: FactoryAction) {
 }
 
 export function startBasicFactories(s: State) {
-  if (!s.advanced) return;
+  if (!s.advanced || s.stock === 0) return;
   for (const site of s.sites) {
     const f = site.factory;
     if (f && !f.paused && !f.cycle && isBasicRecipe(f.recipe))

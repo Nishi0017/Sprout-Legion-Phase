@@ -280,12 +280,16 @@ export function work(
   ) => string,
   offline = false,
 ) {
+  // When every plot is already assigned, idle farm workers cannot reserve
+  // any task. Recheck after a reservation can have changed in this pass.
+  let allPlotsTaken: boolean | undefined;
   for (const w of s.workers) {
     // Finish the current step even if manual input cancelled the job.
     if (w.progress) {
       if (s.blocked.includes(w.next)) {
         w.progress = 0;
         release(w);
+        allPlotsTaken = undefined;
         continue;
       }
       if (++w.progress >= duration(w.next, s)) {
@@ -294,10 +298,23 @@ export function work(
       }
       continue;
     }
-    if (w.target === null) reserve(s, w, free, offline);
+    if (w.target === null) {
+      if (!facilityJob(w.job) && s.workers.length > s.plots.length) {
+        allPlotsTaken ??= s.plots.every((_, index) =>
+          s.workers.some((other) => other.target === index),
+        );
+        if (allPlotsTaken) {
+          w.blocked = "";
+          continue;
+        }
+      }
+      reserve(s, w, free, offline);
+      if (w.target !== null) allPlotsTaken = undefined;
+    }
     if (w.target === null) continue;
     if (pausesPurchase(s, w, w.target) && !(free && !facilityJob(w.job))) {
       release(w);
+      allPlotsTaken = undefined;
       w.blocked = purchasePaused;
       continue;
     }
@@ -308,6 +325,7 @@ export function work(
       : plotTask(s, w.job, w.target);
     if (!task || w.route.some((n) => s.blocked.includes(n))) {
       release(w);
+      allPlotsTaken = undefined;
       continue;
     }
     if (w.route.length) {
@@ -319,6 +337,7 @@ export function work(
     if (++w.work >= housing.workTicks - (faster ? 3 : 0)) {
       const error = perform(task, w.target, w.job === "farmer");
       release(w);
+      allPlotsTaken = undefined;
       if (error) w.blocked = error;
     }
   }

@@ -1,5 +1,7 @@
+import { ForegroundClock } from "../src/persistence/foregroundClock";
+import { sortieCount } from "../src/core/recovery";
 import { enemyKind } from "../src/content/enemies";
-import { frontierCost } from "../src/core/frontier";
+import { allyAttack, frontierCost } from "../src/core/frontier";
 import { visibleAllies } from "../src/rendering/visibleAllies";
 import { lifetimeTicks, newAlly } from "../src/core/allies";
 import { labRules, research as eraResearch } from "../src/content/life";
@@ -3189,4 +3191,166 @@ it("実績の既存受取を残し、達成済みレベルの未受取分だけ�
     "",
   );
   expect(copy.missionClaims).toEqual(old.missionClaims);
+});
+
+it("里の等倍攻撃は継続研究を反映し、岩イノシシの実戦の初撃と一致する", () => {
+  const s = initial();
+  Object.assign(s, { best: 30, frontierLevel: 2 });
+  s.units.push(newAlly(s, "boar", gate.x, gate.y));
+  expect(allyAttack(s, "boar")).toBe(36);
+  expect(command(s, { type: "wave", wave: 31 })).toBe("");
+  const enemy = s.enemies[0];
+  enemy.x = gate.x;
+  const hp = enemy.hp;
+  tick(s);
+  expect(hp - enemy.hp).toBe(36);
+});
+
+it("個別HPの飽和は研究を止めず、全能力の飽和後は費用を消費しない", () => {
+  const s = labGame();
+  Object.assign(s.lab, { scientist: true, era: 3, points: 5 });
+  s.best = 550;
+  s.frontierLevel = 46;
+  expect(maxAllyHP(s, "turtle")).toBe(maxWave);
+  s.money = frontierCost(s).toString();
+  expect(command(s, { type: "frontierStudy" })).toBe("");
+  expect(s.frontierLevel).toBe(47);
+
+  for (const level of [53, 70, 1_000_000]) {
+    s.frontierLevel = level;
+    s.money = level === 53 ? frontierCost(s).toString() : "100";
+    s.lab.points = 5;
+    const original = encode(s, 0);
+    const loaded = decode(original).state;
+    expect(loaded.frontierLevel).toBe(level);
+    expect(command(loaded, { type: "frontierStudy" })).toMatch(/上限/);
+    expect(encode(loaded, 0)).toBe(encode(decode(original).state, 0));
+  }
+});
+
+it("復帰の補充待ちは150ゲーム秒で警告し、離席でも設定と待機の最大数を保持する", () => {
+  const s = initial();
+  Object.assign(s, { best: 3, wave: 4, result: "lost", gateHP: 0, restart: 1 });
+  expect(command(s, { type: "recovery", mode: "fallback", minimum: 100 })).toBe(
+    "",
+  );
+  const legacy = encode(s, 0);
+  expect(decode(legacy).state.recoveryWait).toBeUndefined();
+  s.units.push(newAlly(s, "slime", gate.x, gate.y));
+  const parent = newAlly(s, "mash", 2, 2);
+  parent.ranch = 18;
+  s.units.push(parent);
+  s.held.push(newAlly(s, "mash", 3, 3));
+  expect(sortieCount(s)).toBe(1);
+  s.units.pop();
+  s.held.pop();
+  run(s, 1499);
+  expect(s.recoveryWait).toEqual({ ticks: 1499, peak: 1 });
+  const saved = decode(encode(s, 0)).state;
+  tick(saved);
+  expect(saved.recoveryWait).toEqual({ ticks: 1500, peak: 1 });
+  const report = resume(decode(legacy), 310_000);
+  expect(report.recoveryDelay).toEqual({ minimum: 100, peak: 0 });
+  expect(report.save.state.recovery.minimum).toBe(100);
+  expect(command(saved, { type: "stopSortie" })).toBe("");
+  tick(saved);
+  expect(saved.recoveryWait).toBeUndefined();
+  expect(saved.recovery.minimum).toBe(100);
+});
+
+it("手動で育てた初期4体は初出撃から50 tick以内で勝利する", () => {
+  const s = initial();
+  command(s, { type: "sortieMode", mode: "single" });
+  for (const type of ["plant", "water"] as const)
+    for (let index = 0; index < 4; index++)
+      expect(command(s, { type, index })).toBe("");
+  run(s, farm.grow);
+  for (let index = 0; index < 4; index++) expect(harvest(s, index)).toBe("");
+  finishBattle(s, 50);
+  expect(s.result).toBe("won");
+});
+
+it("素材ゼロの基礎加工の予約は再利用でき、入荷後に同じ順序で再開する", () => {
+  const s = labGame();
+  s.money = "1000";
+  s.stock = 0;
+  facility(s, "feed", 18);
+  facility(s, "gear", 19);
+  tick(s, true);
+  const queue = structuredClone(s.logistics.queue);
+  expect(Object.keys(queue)).toHaveLength(2);
+  for (let i = 0; i < 350; i++) tick(s, true);
+  expect(s.logistics.queue).toEqual(queue);
+  const cold = decode(encode(s, 0)).state;
+  for (const game of [s, cold]) {
+    game.stock = 1;
+    for (let i = 0; i < 11; i++) tick(game, true);
+    expect([game.stock, game.feed, game.gear]).toEqual([0, 1, 0]);
+  }
+  expect(JSON.parse(encode(s, 0))).toEqual(JSON.parse(encode(cold, 0)));
+});
+
+it("前面の時計は不規則なフレームと処理予算で生じた未処理tickを繰り越す", () => {
+  const clock = new ForegroundClock();
+  clock.reset(0, 0, 10_000);
+  const ran: number[] = [];
+  const run = (at: number) => ran.push(at);
+  expect(clock.observe(40, 10_040)).toBe(0);
+  expect(clock.drain(10_040, run, () => 0)).toBe(40);
+  expect(clock.observe(1_150, 11_150)).toBe(0);
+  expect(clock.drain(11_150, run, () => 0)).toBe(100);
+  expect(ran).toHaveLength(8);
+  expect(clock.pendingMs).toBe(350);
+  let workTime = 0;
+  clock.drain(11_150, run, () => (workTime += 7));
+  expect(ran).toHaveLength(9);
+  expect(clock.drain(11_150, run, () => 0)).toBe(50);
+  expect(ran).toEqual(Array.from({ length: 11 }, (_, i) => 10_100 + i * 100));
+  expect(clock.observe(1_200, 31_200)).toBe(20_000);
+  expect(clock.pendingMs).toBe(100);
+  expect(clock.observe(1_220, 11_220)).toBe(0);
+  expect(clock.observe(1_240, 31_240)).toBe(0);
+  expect(clock.pendingMs).toBe(140);
+});
+
+it("保存された前面時間は生産・NPC・戦闘・研究を通常効率で進め、離席収益を重複させない", () => {
+  const s = initial();
+  Object.assign(s, { advanced: true, money: "900", stock: 20, best: 1 });
+  s.lab.scientist = true;
+  s.lab.progress = 20;
+  s.awayWave = 1;
+  expect(command(s, { type: "build", kind: "house", tile: 33 })).toBe("");
+  expect(command(s, { type: "hire", job: "farmer" })).toBe("");
+  expect(command(s, { type: "build", kind: "processor", tile: 18 })).toBe("");
+  for (let i = 0; i < 4; i++) s.units.push(newAlly(s, "slime", gate.x, gate.y));
+  expect(command(s, { type: "wave", wave: 1 })).toBe("");
+  const at = 16_000;
+  s.shop.expires.wisdom = at - 2_700;
+  const original = encode(s, at, 6_050);
+  const expected = decode(original).state;
+  for (let i = 0; i < 60; i++)
+    tick(expected, false, undefined, undefined, at - 6_050 + (i + 1) * 100);
+  const frontOnly = resume(decode(original), at);
+  expect(frontOnly.save.state).toEqual(expected);
+  expect(frontOnly.save.foregroundMs).toBe(50);
+  expect(frontOnly.points).toBe(0);
+  expect(frontOnly.gold).toBe(0);
+  const imported = resume(
+    decode(encode(s, at + 40_000, 6_050, at)),
+    at + 40_000,
+  );
+  expect(imported.save.state).toEqual(expected);
+  expect(imported.save.foregroundAt).toBeUndefined();
+  const away = resume(decode(original), at + 15_000);
+  const reference = resume(decode(encode(expected, at, 50)), at + 15_000);
+  expect(away).toEqual(reference);
+  expect(away.steps).toBe(75);
+  expect(away.points).toBe(1);
+  const again = resume(
+    decode(encode(away.save.state, away.save.savedAt, 50)),
+    away.save.savedAt,
+  );
+  expect(again.save).toEqual(away.save);
+  expect(again.points).toBe(0);
+  expect(again.gold).toBe(0);
 });

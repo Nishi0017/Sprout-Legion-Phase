@@ -1,6 +1,6 @@
 import { PriorityControl, Reservation } from "./Logistics";
 import { siteKey } from "../core/allocation";
-import { maxAllyHP } from "../core/frontier";
+import { allyAttack, maxAllyHP } from "../core/frontier";
 import { Lab } from "./Lab";
 import { Requirements, type Travel } from "./Requirements";
 import {
@@ -192,10 +192,13 @@ export function Village({
           );
         })}
       <h3>回収した魂</h3>
+      <p>
+        等倍攻撃には恒常強化を反映します。属性相性・支援・秘薬は戦闘中に適用されます。
+      </p>
       {Object.entries(creatures).map(([k, d]) => (
         <p key={k}>
           {d.name}　{d.role}　HP {maxAllyHP(s, k as keyof typeof creatures)}
-          　攻撃 {d.damage + s.power + s.frontierLevel}　魂{" "}
+          　等倍攻撃 {allyAttack(s, k as keyof typeof creatures)}　魂{" "}
           {s.souls[k as keyof typeof creatures]}
         </p>
       ))}

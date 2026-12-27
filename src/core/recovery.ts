@@ -1,3 +1,4 @@
+import { stepMs } from "../content/rules";
 import { goldValue } from "./gold";
 import type { State } from "./game";
 
@@ -40,3 +41,15 @@ export function preservesProductionFunds(s: State, cost: number) {
     cost > 0 && goldValue(s.money) < BigInt(cost * 2) && hasReinforcements(s)
   );
 }
+
+export const recoveryWaitLimit = 150_000 / stepMs;
+export type RecoveryWait = { ticks: number; peak: number };
+
+export function sortieCount(s: State) {
+  let count = 0;
+  for (const ally of s.units) if (ally.ranch === undefined) count++;
+  return count;
+}
+
+export const recoveryStalled = (s: State) =>
+  (s.recoveryWait?.ticks ?? 0) >= recoveryWaitLimit;

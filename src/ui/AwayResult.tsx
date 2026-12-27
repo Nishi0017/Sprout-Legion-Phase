@@ -24,7 +24,11 @@ export function AwayResult({
   const problems = [
     report.defeats ? `敗北 ${report.defeats}回` : "",
     report.fundsPaused ? "資金温存で自動購入を一時停止" : "",
-    report.waitingForAllies ? "仲間の補充待ち" : "",
+    report.recoveryDelay
+      ? `敗北後に150ゲーム秒以上補充待ち。必要 ${report.recoveryDelay.minimum} 体に対し待機中の最大 ${report.recoveryDelay.peak} 体。復帰人数に届きにくい可能性があります`
+      : report.waitingForAllies
+        ? "仲間の補充待ち"
+        : "",
     report.refundOverflow ? `還元超過で消失 ${report.refundOverflow}個` : "",
     report.discarded ? `未回収素材の消失 ${report.discarded}個` : "",
     ...report.shortages,
