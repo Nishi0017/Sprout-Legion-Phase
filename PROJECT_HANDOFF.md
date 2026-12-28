@@ -2,6 +2,13 @@
 
 直近の作業は [PERF-01の時計修正](#perf-01--前面ゲーム時計の修正)。プレイレビューの修正は [修正記録](docs/review/README.md) を参照。
 
+## GitHub Pages への自動公開
+
+- 初回のゲーム本体は `407e7c2c6953af0a0514e790ee58fd6066fd3255`。公開設定を追加する後続コミットのpushで初回を起動する。公開先は [GitHub Pages](https://nishi0017.github.io/Sprout-Legion-Phase/)。
+- Settings → Pages の Source を GitHub Actions とし、`github-pages` 環境の公開ブランチに `fix/escalating-waves-and-economy` を許可する。そのブランチへのpushが `.github/workflows/pages.yml` を起動する。
+- `npm ci` → 型チェック → コアテスト → 本番ビルドの成功後に `dist/` を配信する。相対パス用の `--base=./` は `npm run build` に含まれる。失敗時はActionsの該当ステップを確認する。
+- セーブはサイトごとのブラウザー保存。旧サイトの「経営 → 設定・保存」で「今すぐ保存」から「JSONを書き出す」を実行し、新サイトの同じ画面で「JSONを読み込む」を選んで置換を確認する。新サイトにも記録があれば先に書き出して保管する。
+
 ## PERF-01 — 前面ゲーム時計の修正
 
 - 前面の100ms固定tickを、Phaserの描画用deltaから単調時計に切り替えた。1フレーム最大8 tick、約6 msの作業予算をtickの間で確認し、積み残しを次フレームへ持ち越す。1 tickそのものは分割しない。描画の補間は1 tick以内。大きな積み残しがある間は手動操作を待たせ、購入・秘薬などを過去のtickへ適用しない。
